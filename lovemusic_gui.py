@@ -1,7 +1,9 @@
+import json
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime
 from math import ceil
 from pathlib import Path
 from queue import Empty, Queue
@@ -12,6 +14,7 @@ import librosa
 import matplotlib
 import numpy as np
 import sounddevice as sd
+import soundfile as sf
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 from matplotlib.widgets import SpanSelector
@@ -19,6 +22,7 @@ from matplotlib.widgets import SpanSelector
 from lovemusic_core import (
     AUDIO_FILE_TYPES,
     DOWNLOAD_DIR,
+    EDITED_DIR,
     FORMATS,
     apply_audio_speed,
     apply_audio_volume,
@@ -33,7 +37,17 @@ from lovemusic_core import (
 from mixer import Mixer
 from synth import Synth
 from recorder import AudioRecorder
-from built_in_sounds import ensure_base_sounds
+from built_in_sounds import SAMPLE_RATE, ensure_base_sounds
+from sequencer import (
+    MAX_BARS,
+    MAX_BPM,
+    MAX_SAMPLE_FRAMES,
+    MAX_SAMPLE_SECONDS,
+    MIN_BPM,
+    SEQUENCER_SOUNDS,
+    STEPS_PER_BAR,
+    StepSequencer,
+)
 
 matplotlib.use("TkAgg")
 
@@ -251,11 +265,43 @@ class LoveMusicApp:
         self.selected_format_var = tk.StringVar(value=self.format_options[0])
 
         self.base_sounds = ensure_base_sounds()
+        self.sequencer = StepSequencer()
+        self.sequencer_pad_gains = [1.0] * len(SEQUENCER_SOUNDS)
+        self.sequencer_pad_pitch = [0.0] * len(SEQUENCER_SOUNDS)
+        self.sequencer_pad_sample_names = [filename for _, _, filename in SEQUENCER_SOUNDS]
+        self.sequencer_pad_sample_paths = {}
+        self.sequencer_settings_warning = None
+        self.sequencer_samples = self._load_sequencer_samples()
+        self.sequencer_default_samples = dict(self.sequencer_samples)
+        self.sequencer_default_sample_paths = dict(self.sequencer_pad_sample_paths)
+        self._load_sequencer_settings()
+        self.sequencer_bpm_var = tk.IntVar(value=120)
+        self.sequencer_bar_var = tk.IntVar(value=1)
+        self.sequencer_pad_var = tk.StringVar(value=f"{SEQUENCER_SOUNDS[0][1]} [{SEQUENCER_SOUNDS[0][0]}]")
+        self.sequencer_pad_gain_var = tk.DoubleVar(value=1.0)
+        self.sequencer_pad_pitch_var = tk.DoubleVar(value=0.0)
+        self.sequencer_step = 0
+        self.sequencer_keys_held = set()
+        self.sequencer_cell_buttons = []
+        self.sequencer_step_headers = []
+        self.sequencer_bar_label = None
+        self.sequencer_pad_sample_label = None
+        self.sequencer_pad_gain_label = None
+        self.sequencer_pad_pitch_label = None
+        self.sequencer_pad_sample_info_var = tk.StringVar(value="")
+        self.sequencer_pad_combo = None
+        self.sequencer_pad_record_button = None
+        self.sequencer_pad_stop_button = None
+        self.sequencer_recording_pad_index = None
+        self.sequencer_recording_after_id = None
+        self.sequencer_status_var = tk.StringVar(value="Choisis les sons et place-les sur la grille.")
         self.base_sound_listbox = None
 
         self._configure_style()
         self._build_layout()
         self._create_waveform_canvas()
+        if self.sequencer_settings_warning:
+            self.sequencer_status_var.set(self.sequencer_settings_warning)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _configure_style(self):
@@ -612,7 +658,500 @@ class LoveMusicApp:
         self.history_listbox.pack(fill="both", expand=True)
         ttk.Button(history_frame, text="Effacer l'historique", style="Ghost.TButton", command=self.clear_history).pack(fill="x", pady=(8, 0))
 
+    def _load_sequencer_samples(self):
+        samples_by_file = {}
+        sounds_by_name = {sound_path.name: sound_path for sound_path in self.base_sounds}
+        for index, (_, _, filename) in enumerate(SEQUENCER_SOUNDS):
+            sound_path = sounds_by_name.get(filename)
+            if sound_path is None:
+                raise FileNotFoundError(f"Son intégré introuvable : {filename}")
+            samples, sample_rate = sf.read(sound_path, dtype="float32")
+            if sample_rate != SAMPLE_RATE:
+                raise ValueError(f"{filename} doit être échantillonné à {SAMPLE_RATE} Hz.")
+            if samples.ndim == 2:
+                samples = samples.mean(axis=1, dtype=np.float32)
+            samples_by_file[filename] = np.asarray(samples, dtype=np.float32)
+            self.sequencer_pad_sample_paths[index] = sound_path
+        return samples_by_file
+
+    def _load_sequencer_settings(self):
+        settings_path = DOWNLOAD_DIR / "sequencer_settings.json"
+        if not settings_path.exists():
+            return
+        try:
+            with settings_path.open("r", encoding="utf-8") as settings_file:
+                settings = json.load(settings_file)
+        except (OSError, ValueError) as exc:
+            self.sequencer_settings_warning = f"Réglages du séquenceur illisibles : {exc}"
+            return
+
+        pads = settings.get("pads", {}) if isinstance(settings, dict) else {}
+        if not isinstance(pads, dict):
+            self.sequencer_settings_warning = "Réglages du séquenceur invalides; sons de base chargés."
+            return
+
+        for index, (_, _, filename) in enumerate(SEQUENCER_SOUNDS):
+            pad_settings = pads.get(filename, {})
+            if not isinstance(pad_settings, dict):
+                continue
+            sample_path_value = pad_settings.get("sample_path")
+            if sample_path_value:
+                sample_path = Path(sample_path_value)
+                try:
+                    samples, sample_rate = sf.read(
+                        sample_path,
+                        dtype="float32",
+                        frames=MAX_SAMPLE_FRAMES,
+                    )
+                    if sample_rate != SAMPLE_RATE:
+                        raise ValueError(f"{sample_path.name} doit être à {SAMPLE_RATE} Hz.")
+                    if samples.ndim == 2:
+                        samples = samples.mean(axis=1, dtype=np.float32)
+                    if len(samples) == 0:
+                        raise ValueError(f"{sample_path.name} est vide.")
+                    self.sequencer_samples[filename] = np.asarray(samples, dtype=np.float32)
+                    self.sequencer_pad_sample_names[index] = pad_settings.get(
+                        "sample_name",
+                        sample_path.name,
+                    )
+                    self.sequencer_pad_sample_paths[index] = sample_path
+                except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                    self.sequencer_settings_warning = f"Échantillon personnalisé ignoré : {exc}"
+
+            try:
+                gain = float(pad_settings.get("gain", 1.0))
+                pitch = float(pad_settings.get("pitch", 0.0))
+                if np.isfinite(gain):
+                    self.sequencer_pad_gains[index] = max(0.0, min(2.0, gain))
+                if np.isfinite(pitch):
+                    self.sequencer_pad_pitch[index] = max(-12.0, min(12.0, pitch))
+            except (TypeError, ValueError):
+                self.sequencer_settings_warning = "Réglages de piste invalides; valeurs par défaut utilisées."
+
+    def _save_sequencer_settings(self):
+        settings_path = DOWNLOAD_DIR / "sequencer_settings.json"
+        temporary_path = settings_path.with_suffix(".tmp")
+        pads = {}
+        for index, (_, _, filename) in enumerate(SEQUENCER_SOUNDS):
+            sample_path = self.sequencer_pad_sample_paths[index]
+            pads[filename] = {
+                "sample_path": (
+                    None if sample_path.name == filename else str(sample_path.resolve())
+                ),
+                "sample_name": self.sequencer_pad_sample_names[index],
+                "gain": self.sequencer_pad_gains[index],
+                "pitch": self.sequencer_pad_pitch[index],
+            }
+        with temporary_path.open("w", encoding="utf-8") as settings_file:
+            json.dump({"pads": pads}, settings_file, ensure_ascii=False, indent=2)
+        temporary_path.replace(settings_path)
+
+    def _sequencer_custom_sample_path(self, pad_index):
+        key, _, _ = SEQUENCER_SOUNDS[pad_index]
+        return EDITED_DIR / "sequencer_samples" / f"{key.lower()}_sample.wav"
+
+    def _reset_sequencer_pad(self):
+        pad_index = self._selected_sequencer_pad_index()
+        filename = SEQUENCER_SOUNDS[pad_index][2]
+        self.sequencer_samples[filename] = self.sequencer_default_samples[filename]
+        self.sequencer_pad_sample_paths[pad_index] = self.sequencer_default_sample_paths[pad_index]
+        self.sequencer_pad_sample_names[pad_index] = filename
+        self.sequencer_pad_gains[pad_index] = 1.0
+        self.sequencer_pad_pitch[pad_index] = 0.0
+        try:
+            self._save_sequencer_settings()
+        except OSError as exc:
+            messagebox.showerror("Réglages du séquenceur", f"Impossible de sauvegarder les réglages :\n{exc}")
+        self._refresh_sequencer_pad_editor()
+        self.sequencer_status_var.set(f"{SEQUENCER_SOUNDS[pad_index][1]} restauré par défaut.")
+
+    def _assign_sequencer_sample(self, pad_index, samples, sample_name, sample_path=None):
+        samples = np.asarray(samples, dtype=np.float32)
+        if samples.ndim != 1:
+            raise ValueError("Le son doit être mono.")
+        samples = samples[:MAX_SAMPLE_FRAMES]
+        if len(samples) == 0:
+            raise ValueError("Le fichier audio est vide.")
+        if not np.all(np.isfinite(samples)):
+            raise ValueError("Le son contient des valeurs audio invalides.")
+
+        peak = float(np.max(np.abs(samples)))
+        if peak > 0.95:
+            samples = samples * (0.95 / peak)
+
+        sample_path = (
+            self._sequencer_custom_sample_path(pad_index)
+            if sample_path is None
+            else Path(sample_path)
+        )
+        sample_path.parent.mkdir(parents=True, exist_ok=True)
+        sf.write(sample_path, samples, SAMPLE_RATE, subtype="PCM_16")
+
+        filename = SEQUENCER_SOUNDS[pad_index][2]
+        self.sequencer_samples[filename] = samples
+        self.sequencer_pad_sample_names[pad_index] = Path(sample_name).name
+        self.sequencer_pad_sample_paths[pad_index] = sample_path
+        self._save_sequencer_settings()
+        self._refresh_sequencer_pad_editor()
+        self.sequencer_status_var.set(
+            f"{SEQUENCER_SOUNDS[pad_index][1]} utilise maintenant « {Path(sample_name).name} »."
+        )
+
+    def _import_sequencer_sample(self):
+        file_path = filedialog.askopenfilename(
+            title="Importer un son pour la piste sélectionnée",
+            initialdir=str(DOWNLOAD_DIR.resolve()),
+            filetypes=AUDIO_FILE_TYPES,
+        )
+        if not file_path:
+            return
+        pad_index = self._selected_sequencer_pad_index()
+        try:
+            samples, _ = librosa.load(
+                file_path,
+                sr=SAMPLE_RATE,
+                mono=True,
+                duration=MAX_SAMPLE_SECONDS,
+                dtype=np.float32,
+            )
+            self._assign_sequencer_sample(pad_index, samples, Path(file_path).name)
+        except Exception as exc:
+            messagebox.showerror("Importer un son", f"Impossible d'utiliser ce fichier :\n{exc}")
+            self.sequencer_status_var.set(f"Erreur d'import : {exc}")
+
+    def _selected_sequencer_pad_index(self):
+        if self.sequencer_pad_combo is None:
+            return 0
+        index = self.sequencer_pad_combo.current()
+        return max(0, index)
+
+    def _on_sequencer_pad_change(self, _event=None):
+        self._refresh_sequencer_pad_editor()
+
+    def _refresh_sequencer_pad_editor(self):
+        if self.sequencer_pad_combo is None:
+            return
+        pad_index = self._selected_sequencer_pad_index()
+        self.sequencer_pad_gain_var.set(self.sequencer_pad_gains[pad_index])
+        self.sequencer_pad_pitch_var.set(self.sequencer_pad_pitch[pad_index])
+        self.sequencer_pad_gain_label.configure(
+            text=f"{round(self.sequencer_pad_gains[pad_index] * 100)} %"
+        )
+        pitch = self.sequencer_pad_pitch[pad_index]
+        self.sequencer_pad_pitch_label.configure(
+            text=f"{pitch:+.1f} demi-ton" if pitch else "0 demi-ton"
+        )
+        self.sequencer_pad_sample_info_var.set(
+            f"Source : {self.sequencer_pad_sample_names[pad_index]}"
+        )
+
+    def _set_sequencer_pad_gain(self, value):
+        pad_index = self._selected_sequencer_pad_index()
+        gain = max(0.0, min(2.0, float(value)))
+        self.sequencer_pad_gains[pad_index] = gain
+        self.sequencer_pad_gain_label.configure(text=f"{round(gain * 100)} %")
+
+    def _set_sequencer_pad_pitch(self, value):
+        pad_index = self._selected_sequencer_pad_index()
+        pitch = max(-12.0, min(12.0, float(value)))
+        self.sequencer_pad_pitch[pad_index] = pitch
+        self.sequencer_pad_pitch_label.configure(
+            text=f"{pitch:+.1f} demi-ton" if pitch else "0 demi-ton"
+        )
+
+    def _save_sequencer_settings_event(self, _event=None):
+        try:
+            self._save_sequencer_settings()
+        except OSError as exc:
+            messagebox.showerror("Réglages du séquenceur", f"Impossible de sauvegarder les réglages :\n{exc}")
+
+    def _start_sequencer_recording(self):
+        if self.recording:
+            messagebox.showwarning("Enregistrement", "Un enregistrement est déjà en cours.")
+            return
+        pad_index = self._selected_sequencer_pad_index()
+        try:
+            started = self.recorder.start_recording(max_duration_seconds=MAX_SAMPLE_SECONDS)
+            if not started:
+                raise RuntimeError("Un enregistrement est déjà en cours.")
+            self.recording = True
+            self.sequencer_recording_pad_index = pad_index
+            self.record_btn.configure(state="disabled")
+            self.stop_record_btn.configure(state="normal")
+            self.save_record_btn.configure(state="disabled")
+            self.sequencer_pad_record_button.configure(state="disabled")
+            self.sequencer_pad_stop_button.configure(state="normal")
+            self.sequencer_status_var.set(
+                f"Enregistrement pour {SEQUENCER_SOUNDS[pad_index][1]} — maximum {MAX_SAMPLE_SECONDS} s."
+            )
+            self.set_status("Enregistrement court du son en cours...")
+            self.sequencer_recording_after_id = self.root.after(
+                MAX_SAMPLE_SECONDS * 1000,
+                self._finish_sequencer_recording,
+            )
+            self._update_recording_time()
+        except Exception as exc:
+            self.sequencer_recording_pad_index = None
+            messagebox.showerror("Enregistrement", f"Impossible de démarrer :\n{exc}")
+
+    def _finish_sequencer_recording(self):
+        self.sequencer_recording_after_id = None
+        self.stop_recording()
+
     def _build_studio(self, parent):
+        self.studio_tabs = ttk.Notebook(parent, style="Studio.TNotebook")
+        self.studio_tabs.pack(fill="both", expand=True)
+        self.deck_tab = ttk.Frame(self.studio_tabs, style="Surface.TFrame", padding=10)
+        self.sequencer_tab = ttk.Frame(self.studio_tabs, style="Surface.TFrame", padding=10)
+        self.studio_tabs.add(self.deck_tab, text="Deck")
+        self.studio_tabs.add(self.sequencer_tab, text="Séquenceur")
+        self._build_deck(self.deck_tab)
+        self._build_sequencer(self.sequencer_tab)
+        self.root.bind_all("<KeyPress>", self._on_sequencer_key_press)
+        self.root.bind_all("<KeyRelease>", self._on_sequencer_key_release)
+
+    def _build_sequencer(self, parent):
+        intro = ttk.Frame(parent, style="Card.TFrame", padding=12)
+        intro.pack(fill="x", pady=(0, 10))
+        ttk.Label(intro, text="STEP SEQUENCER", style="CardEyebrow.TLabel").pack(anchor="w")
+        ttk.Label(
+            intro,
+            text="Compose ta boucle : choisis une mesure, puis place chaque son sur les 16 pas.",
+            style="Card.TLabel",
+            wraplength=560,
+        ).pack(anchor="w", pady=(5, 0))
+
+        controls = ttk.Frame(parent, style="Surface.TFrame")
+        controls.pack(fill="x", pady=(0, 10))
+        ttk.Label(controls, text="TEMPO", style="Eyebrow.TLabel").pack(side="left", padx=(2, 6))
+        ttk.Spinbox(
+            controls,
+            from_=MIN_BPM,
+            to=MAX_BPM,
+            increment=1,
+            width=5,
+            textvariable=self.sequencer_bpm_var,
+        ).pack(side="left")
+        ttk.Label(controls, text="BPM", style="Card.TLabel").pack(side="left", padx=(5, 14))
+
+        ttk.Label(controls, text="MESURES", style="Eyebrow.TLabel").pack(side="left", padx=(0, 6))
+        ttk.Button(controls, text="−", width=2, style="Ghost.TButton", command=lambda: self._change_sequencer_bars(-1)).pack(side="left")
+        self.sequencer_bar_count_label = ttk.Label(controls, text="4", style="Card.TLabel", width=3, anchor="center")
+        self.sequencer_bar_count_label.pack(side="left")
+        ttk.Button(controls, text="+", width=2, style="Ghost.TButton", command=lambda: self._change_sequencer_bars(1)).pack(side="left")
+        ttk.Button(
+            controls,
+            text="Effacer",
+            style="Ghost.TButton",
+            command=self._clear_sequencer,
+        ).pack(side="right", padx=(6, 0))
+        ttk.Button(
+            controls,
+            text="Créer et écouter le WAV",
+            style="Accent.TButton",
+            command=self._create_sequencer_track,
+        ).pack(side="right")
+
+        measure_controls = ttk.Frame(parent, style="Surface.TFrame")
+        measure_controls.pack(fill="x", pady=(0, 7))
+        ttk.Button(
+            measure_controls,
+            text="←",
+            width=3,
+            style="Ghost.TButton",
+            command=lambda: self._change_sequencer_measure(-1),
+        ).pack(side="left")
+        self.sequencer_bar_label = ttk.Label(measure_controls, text="Mesure 1 / 4", style="Eyebrow.TLabel")
+        self.sequencer_bar_label.pack(side="left", padx=8)
+        ttk.Button(
+            measure_controls,
+            text="→",
+            width=3,
+            style="Ghost.TButton",
+            command=lambda: self._change_sequencer_measure(1),
+        ).pack(side="left")
+        ttk.Label(
+            measure_controls,
+            text="Touches A Z E R T / Q S D F",
+            style="Card.TLabel",
+        ).pack(side="right")
+
+        pad_editor = ttk.LabelFrame(
+            parent,
+            text="Modifier le son de la piste",
+            style="Panel.TLabelframe",
+            padding=8,
+        )
+        pad_editor.pack(fill="x", pady=(0, 8))
+        pad_source_row = ttk.Frame(pad_editor, style="Card.TFrame")
+        pad_source_row.pack(fill="x")
+        self.sequencer_pad_combo = ttk.Combobox(
+            pad_source_row,
+            textvariable=self.sequencer_pad_var,
+            values=[f"{name} [{key}]" for key, name, _ in SEQUENCER_SOUNDS],
+            state="readonly",
+            width=14,
+        )
+        self.sequencer_pad_combo.current(0)
+        self.sequencer_pad_combo.pack(side="left", padx=(0, 5))
+        self.sequencer_pad_combo.bind("<<ComboboxSelected>>", self._on_sequencer_pad_change)
+        ttk.Button(
+            pad_source_row,
+            text="Réinitialiser",
+            style="Ghost.TButton",
+            padding=(5, 4),
+            command=self._reset_sequencer_pad,
+        ).pack(side="left", padx=2)
+        ttk.Button(
+            pad_source_row,
+            text="Importer audio",
+            style="Ghost.TButton",
+            padding=(5, 4),
+            command=self._import_sequencer_sample,
+        ).pack(side="left", padx=2)
+        self.sequencer_pad_record_button = ttk.Button(
+            pad_source_row,
+            text=f"Enregistrer {MAX_SAMPLE_SECONDS} s",
+            style="Ghost.TButton",
+            padding=(5, 4),
+            command=self._start_sequencer_recording,
+        )
+        self.sequencer_pad_record_button.pack(side="left", padx=2)
+        self.sequencer_pad_stop_button = ttk.Button(
+            pad_source_row,
+            text="Stop / assigner",
+            style="Ghost.TButton",
+            padding=(5, 4),
+            state="disabled",
+            command=self.stop_recording,
+        )
+        self.sequencer_pad_stop_button.pack(side="left", padx=2)
+        sample_info_row = ttk.Frame(pad_editor, style="Card.TFrame")
+        sample_info_row.pack(fill="x", pady=(3, 0))
+        self.sequencer_pad_sample_label = ttk.Label(
+            sample_info_row,
+            textvariable=self.sequencer_pad_sample_info_var,
+            style="Card.TLabel",
+        )
+        self.sequencer_pad_sample_label.pack(anchor="w")
+
+        pad_effects = ttk.Frame(pad_editor, style="Card.TFrame")
+        pad_effects.pack(fill="x", pady=(7, 0))
+        gain_frame = ttk.Frame(pad_effects, style="Card.TFrame")
+        gain_frame.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        gain_heading = ttk.Frame(gain_frame, style="Card.TFrame")
+        gain_heading.pack(fill="x")
+        ttk.Label(gain_heading, text="Volume de la piste", style="Card.TLabel").pack(side="left")
+        self.sequencer_pad_gain_label = ttk.Label(gain_heading, text="100 %", style="Card.TLabel")
+        self.sequencer_pad_gain_label.pack(side="right")
+        gain_scale = ttk.Scale(
+            gain_frame,
+            from_=0,
+            to=2,
+            variable=self.sequencer_pad_gain_var,
+            command=self._set_sequencer_pad_gain,
+        )
+        gain_scale.pack(fill="x")
+        gain_scale.bind("<ButtonRelease-1>", self._save_sequencer_settings_event)
+
+        pitch_frame = ttk.Frame(pad_effects, style="Card.TFrame")
+        pitch_frame.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        pitch_heading = ttk.Frame(pitch_frame, style="Card.TFrame")
+        pitch_heading.pack(fill="x")
+        ttk.Label(pitch_heading, text="Hauteur / vitesse", style="Card.TLabel").pack(side="left")
+        self.sequencer_pad_pitch_label = ttk.Label(pitch_heading, text="0 demi-ton", style="Card.TLabel")
+        self.sequencer_pad_pitch_label.pack(side="right")
+        pitch_scale = ttk.Scale(
+            pitch_frame,
+            from_=-12,
+            to=12,
+            variable=self.sequencer_pad_pitch_var,
+            command=self._set_sequencer_pad_pitch,
+        )
+        pitch_scale.pack(fill="x")
+        pitch_scale.bind("<ButtonRelease-1>", self._save_sequencer_settings_event)
+        ttk.Label(
+            pad_editor,
+            text=f"Import et enregistrement limités à {MAX_SAMPLE_SECONDS} s; réglages calculés au rendu, sans effet temps réel.",
+            style="Card.TLabel",
+        ).pack(anchor="w", pady=(5, 0))
+        self._refresh_sequencer_pad_editor()
+
+        grid_card = ttk.Frame(parent, style="Card.TFrame", padding=8)
+        grid_card.pack(fill="x", pady=(0, 8))
+        grid = tk.Frame(grid_card, bg="#151f2e")
+        grid.pack(fill="x")
+        tk.Label(
+            grid,
+            text="SON / TOUCHE",
+            width=15,
+            anchor="w",
+            bg="#151f2e",
+            fg="#8292a8",
+            font=("Segoe UI Semibold", 8),
+        ).grid(row=0, column=0, sticky="w", padx=(2, 4), pady=(0, 5))
+
+        for step in range(STEPS_PER_BAR):
+            header = tk.Button(
+                grid,
+                text=f"{step + 1:02d}",
+                width=2,
+                padx=0,
+                pady=3,
+                relief="flat",
+                bd=0,
+                bg="#202c3c",
+                fg="#aab8ca",
+                activebackground="#304258",
+                activeforeground="#ffffff",
+                font=("Segoe UI", 7),
+                command=lambda selected_step=step: self._select_sequencer_step(selected_step),
+            )
+            header.grid(row=0, column=step + 1, sticky="ew", padx=1, pady=(0, 5))
+            self.sequencer_step_headers.append(header)
+            grid.columnconfigure(step + 1, weight=1, uniform="sequencer_steps")
+
+        for row_index, (key, name, _) in enumerate(SEQUENCER_SOUNDS):
+            tk.Label(
+                grid,
+                text=f"{name}  [{key}]",
+                width=15,
+                anchor="w",
+                bg="#151f2e",
+                fg="#d5deea",
+                font=("Segoe UI", 8),
+            ).grid(row=row_index + 1, column=0, sticky="w", padx=(2, 4), pady=2)
+            row_buttons = []
+            for step in range(STEPS_PER_BAR):
+                button = tk.Button(
+                    grid,
+                    text="",
+                    width=2,
+                    height=1,
+                    padx=0,
+                    pady=3,
+                    relief="flat",
+                    bd=0,
+                    bg="#202c3c",
+                    activebackground="#83f0cc",
+                    command=lambda sound_index=row_index, selected_step=step: self._toggle_sequencer_cell(
+                        sound_index,
+                        selected_step,
+                    ),
+                )
+                button.grid(row=row_index + 1, column=step + 1, sticky="ew", padx=1, pady=2)
+                row_buttons.append(button)
+            self.sequencer_cell_buttons.append(row_buttons)
+
+        ttk.Label(
+            parent,
+            textvariable=self.sequencer_status_var,
+            style="Card.TLabel",
+            wraplength=560,
+        ).pack(anchor="w", pady=(3, 0))
+        self._refresh_sequencer_grid()
+
+    def _build_deck(self, parent):
         top_info = ttk.Frame(parent, style="Card.TFrame", padding=12)
         top_info.pack(fill="x", pady=(0, 10))
 
@@ -674,6 +1213,124 @@ class LoveMusicApp:
 
         self.canvas_frame = ttk.Frame(waveform_card, style="Card.TFrame")
         self.canvas_frame.pack(fill="both", expand=True)
+
+    def _refresh_sequencer_grid(self):
+        if self.sequencer_bar_label is None:
+            return
+        current_bar = self.sequencer_bar_var.get()
+        self.sequencer_bar_count_label.configure(text=str(self.sequencer.bars))
+        self.sequencer_bar_label.configure(text=f"Mesure {current_bar} / {self.sequencer.bars}")
+        for step, header in enumerate(self.sequencer_step_headers):
+            is_selected = step == self.sequencer_step
+            header.configure(
+                bg="#287d6a" if is_selected else "#202c3c",
+                fg="#ffffff" if is_selected else "#aab8ca",
+            )
+        for sound_index, row_buttons in enumerate(self.sequencer_cell_buttons):
+            for step, button in enumerate(row_buttons):
+                active = self.sequencer.is_active(current_bar - 1, sound_index, step)
+                selected = step == self.sequencer_step
+                button.configure(
+                    bg="#62e6bd" if active else ("#344255" if selected else "#202c3c"),
+                    fg="#071711" if active else "#202c3c",
+                )
+
+    def _select_sequencer_step(self, step):
+        self.sequencer_step = step
+        self._refresh_sequencer_grid()
+
+    def _toggle_sequencer_cell(self, sound_index, step):
+        current_bar = self.sequencer_bar_var.get() - 1
+        active = self.sequencer.toggle(current_bar, sound_index, step)
+        self.sequencer_step = step
+        sound_name = SEQUENCER_SOUNDS[sound_index][1]
+        action = "ajouté" if active else "retiré"
+        self.sequencer_status_var.set(
+            f"{sound_name} {action} — mesure {current_bar + 1}, pas {step + 1}."
+        )
+        self._refresh_sequencer_grid()
+
+    def _change_sequencer_measure(self, direction):
+        current_bar = self.sequencer_bar_var.get()
+        self.sequencer_bar_var.set((current_bar - 1 + direction) % self.sequencer.bars + 1)
+        self._refresh_sequencer_grid()
+
+    def _change_sequencer_bars(self, change):
+        new_count = max(1, min(MAX_BARS, self.sequencer.bars + change))
+        if new_count == self.sequencer.bars:
+            return
+        self.sequencer.set_bars(new_count)
+        self.sequencer_bar_var.set(min(self.sequencer_bar_var.get(), new_count))
+        self.sequencer_status_var.set(f"Séquence réglée sur {new_count} mesure(s).")
+        self._refresh_sequencer_grid()
+
+    def _clear_sequencer(self):
+        self.sequencer.clear()
+        self.sequencer_status_var.set("Grille effacée.")
+        self._refresh_sequencer_grid()
+
+    def _on_sequencer_key_press(self, event):
+        if self.studio_tabs.select() != str(self.sequencer_tab):
+            return
+        focused = self.root.focus_get()
+        if focused is not None and focused.winfo_class() in ("Entry", "TEntry", "TCombobox", "TSpinbox", "Text"):
+            return
+        if event.keysym == "Left":
+            self._select_sequencer_step((self.sequencer_step - 1) % STEPS_PER_BAR)
+            return "break"
+        if event.keysym == "Right":
+            self._select_sequencer_step((self.sequencer_step + 1) % STEPS_PER_BAR)
+            return "break"
+
+        key = event.char.lower()
+        sound_index = next(
+            (index for index, (sound_key, _, _) in enumerate(SEQUENCER_SOUNDS) if sound_key.lower() == key),
+            None,
+        )
+        if sound_index is None:
+            return
+        if key in self.sequencer_keys_held:
+            return "break"
+        self.sequencer_keys_held.add(key)
+        self._toggle_sequencer_cell(sound_index, self.sequencer_step)
+        self.sequencer_step += 1
+        if self.sequencer_step == STEPS_PER_BAR:
+            self.sequencer_step = 0
+            self.sequencer_bar_var.set(self.sequencer_bar_var.get() % self.sequencer.bars + 1)
+        self._refresh_sequencer_grid()
+        return "break"
+
+    def _on_sequencer_key_release(self, event):
+        key = event.char.lower()
+        self.sequencer_keys_held.discard(key)
+
+    def _create_sequencer_track(self):
+        if self.sequencer.is_empty():
+            messagebox.showwarning("Séquenceur", "Ajoute au moins un son sur la grille avant de créer le morceau.")
+            return
+        try:
+            bpm = int(self.sequencer_bpm_var.get())
+            samples = self.sequencer.render(
+                self.sequencer_samples,
+                bpm,
+                self.sequencer_pad_gains,
+                self.sequencer_pad_pitch,
+            )
+            EDITED_DIR.mkdir(parents=True, exist_ok=True)
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            output_path = EDITED_DIR / f"sequence_{timestamp}.wav"
+            sf.write(output_path, samples, SAMPLE_RATE, subtype="PCM_16")
+        except (TypeError, ValueError, OSError, RuntimeError, tk.TclError) as exc:
+            messagebox.showerror("Séquenceur", f"Impossible de créer le morceau :\n{exc}")
+            self.sequencer_status_var.set(f"Erreur de création : {exc}")
+            return
+
+        self.load_audio(output_path)
+        if self.current_track is None or self.current_track.path.resolve() != output_path.resolve():
+            return
+        self.sequencer_status_var.set(f"Morceau créé : {output_path.name}")
+        self.studio_tabs.select(self.deck_tab)
+        self.play_selection()
 
     def _create_waveform_canvas(self):
         self.figure = Figure(figsize=(8, 4.5), dpi=100, facecolor="#151f2e")
@@ -1224,18 +1881,60 @@ class LoveMusicApp:
         if not self.recording:
             return
 
+        sample_pad_index = self.sequencer_recording_pad_index
         try:
             self.recorder.stop_recording()
             self.recording = False
+            self.sequencer_recording_pad_index = None
+            if self.sequencer_recording_after_id is not None:
+                self.root.after_cancel(self.sequencer_recording_after_id)
+                self.sequencer_recording_after_id = None
             self.record_btn.config(state="normal")
             self.stop_record_btn.config(state="disabled")
-            self.save_record_btn.config(state="normal")
+            self.sequencer_pad_record_button.config(state="normal")
+            self.sequencer_pad_stop_button.config(state="disabled")
 
             duration = self.recorder.get_recording_duration()
             self.recording_var.set(f"Enregistrement: arrêté ({self._format_time(duration)})")
-            self.set_status("Enregistrement arrêté - Cliquez 'Save' pour exporter")
-            self.log_history(f"⏹ Enregistrement arrêté ({self._format_time(duration)})")
+            if sample_pad_index is not None:
+                self.save_record_btn.config(state="disabled")
+                if self._closing:
+                    self.recorder.clear_recording()
+                    return
+                output_path = self._sequencer_custom_sample_path(sample_pad_index)
+                self.recorder.save_recording(output_path)
+                samples, sample_rate = sf.read(
+                    output_path,
+                    dtype="float32",
+                    frames=MAX_SAMPLE_FRAMES,
+                )
+                if sample_rate != SAMPLE_RATE:
+                    raise ValueError(f"Le son enregistré doit être à {SAMPLE_RATE} Hz.")
+                if samples.ndim == 2:
+                    samples = samples.mean(axis=1, dtype=np.float32)
+                self._assign_sequencer_sample(
+                    sample_pad_index,
+                    samples,
+                    output_path.name,
+                    output_path,
+                )
+                self.recorder.clear_recording()
+                self.set_status(
+                    f"Son enregistré pour {SEQUENCER_SOUNDS[sample_pad_index][1]} ({self._format_time(duration)})"
+                )
+                self.log_history(f"Échantillon enregistré : {output_path.name}")
+            else:
+                self.save_record_btn.config(state="normal")
+                self.set_status("Enregistrement arrêté - Cliquez 'Save' pour exporter")
+                self.log_history(f"⏹ Enregistrement arrêté ({self._format_time(duration)})")
         except Exception as exc:
+            self.recording = False
+            self.sequencer_recording_pad_index = None
+            self.record_btn.config(state="normal")
+            self.stop_record_btn.config(state="disabled")
+            self.save_record_btn.config(state="disabled" if sample_pad_index is not None else "normal")
+            self.sequencer_pad_record_button.config(state="normal")
+            self.sequencer_pad_stop_button.config(state="disabled")
             messagebox.showerror("Enregistrement", f"Erreur: {exc}")
 
     def save_recording(self):
@@ -1264,6 +1963,12 @@ class LoveMusicApp:
     def _update_recording_time(self):
         """Met à jour le temps d'enregistrement affiché"""
         if self.recording:
+            if (
+                self.sequencer_recording_pad_index is not None
+                and self.recorder.max_duration_reached
+            ):
+                self.stop_recording()
+                return
             duration = self.recorder.get_recording_duration()
             self.recording_var.set(f"Enregistrement: en cours ({self._format_time(duration)})")
             self.root.after(100, self._update_recording_time)

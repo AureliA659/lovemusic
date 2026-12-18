@@ -18,21 +18,48 @@ class AudioRecorder:
         self.stream = None
         self.frames = []
         self.lock = threading.Lock()
+        self.max_recording_frames = None
+        self.recorded_frames = 0
+        self.max_duration_reached = False
     
-    def start_recording(self):
+    def start_recording(self, max_duration_seconds=None):
         """Démarre l'enregistrement"""
         if self.recording:
             return False
         
         self.recording = True
         self.frames = []
+        self.recorded_frames = 0
+        self.max_duration_reached = False
+        self.max_recording_frames = (
+            int(self.sample_rate * max_duration_seconds)
+            if max_duration_seconds is not None
+            else None
+        )
+        if self.max_recording_frames is not None and self.max_recording_frames <= 0:
+            self.recording = False
+            raise ValueError("La durée maximale d'enregistrement doit être positive.")
         
         def audio_callback(indata, frames, time_info, status):
             if status:
                 pass  # Ignorer les erreurs de stream
             
             with self.lock:
-                self.frames.append(indata.copy())
+                if self.max_recording_frames is None:
+                    captured = indata
+                else:
+                    remaining = self.max_recording_frames - self.recorded_frames
+                    if remaining <= 0:
+                        self.max_duration_reached = True
+                        return
+                    captured = indata[:remaining]
+                self.frames.append(captured.copy())
+                self.recorded_frames += len(captured)
+                if (
+                    self.max_recording_frames is not None
+                    and self.recorded_frames >= self.max_recording_frames
+                ):
+                    self.max_duration_reached = True
         
         try:
             self.stream = sd.InputStream(
@@ -98,3 +125,5 @@ class AudioRecorder:
         """Efface les données enregistrées"""
         with self.lock:
             self.frames = []
+            self.recorded_frames = 0
+            self.max_duration_reached = False

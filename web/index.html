@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <title>LoveMusic — Web Sequencer</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="LoveMusic accueil">
+        <span class="brand-mark" aria-hidden="true">L</span>
+        <span>
+          <strong>LOVEMUSIC</strong>
+          <small>WEB SEQUENCER</small>
+        </span>
+      </a>
+      <div class="topbar-status">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="ready-status">Préparation des sons…</span>
+      </div>
+    </header>
+
+    <main>
+      <section class="intro">
+        <div>
+          <p class="eyebrow">STUDIO DE CRÉATION</p>
+          <h1>Compose ta boucle.</h1>
+          <p class="intro-copy">Pose tes sons sur la grille, ajuste chaque piste et exporte ton mix en WAV.</p>
+        </div>
+        <div class="intro-badge"><span aria-hidden="true">●</span> 9 sons intégrés · 16 pas</div>
+      </section>
+
+      <section class="transport-panel panel" aria-label="Réglages de la séquence">
+        <div class="live-controls" aria-label="Lecture en boucle">
+          <button id="live-play" class="button button-primary" type="button" disabled>▶ Lire la boucle</button>
+          <button id="live-stop" class="button button-quiet" type="button" disabled>■ Recommencer</button>
+          <span id="live-position">Boucle à l’arrêt</span>
+        </div>
+        <div class="tempo-control">
+          <label for="tempo">TEMPO</label>
+          <input id="tempo" type="range" min="40" max="240" step="1" value="120">
+          <output id="tempo-value" for="tempo">120</output>
+          <span class="unit">BPM</span>
+        </div>
+        <div class="measure-control">
+          <span class="control-label">MESURES</span>
+          <button id="remove-measure" class="icon-button" type="button" aria-label="Retirer une mesure">−</button>
+          <strong id="measure-count">4</strong>
+          <button id="add-measure" class="icon-button" type="button" aria-label="Ajouter une mesure">+</button>
+        </div>
+        <button id="clear-pattern" class="button button-quiet" type="button">Effacer la grille</button>
+      </section>
+
+      <section class="measure-navigation panel" aria-label="Mesure affichée">
+        <div class="measure-picker">
+          <button id="previous-measure" class="icon-button" type="button" aria-label="Mesure précédente">←</button>
+          <span id="current-measure">Mesure 1 / 4</span>
+          <button id="next-measure" class="icon-button" type="button" aria-label="Mesure suivante">→</button>
+        </div>
+        <p>Touches AZERTY : <kbd>A</kbd> <kbd>Z</kbd> <kbd>E</kbd> <kbd>R</kbd> <kbd>T</kbd> <kbd>Q</kbd> <kbd>S</kbd> <kbd>D</kbd> <kbd>F</kbd></p>
+      </section>
+
+      <section class="editor panel" aria-labelledby="editor-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">SOUND DESIGN</p>
+            <h2 id="editor-title">Modifier le son de la piste</h2>
+          </div>
+          <span class="processing-note">Modifications en direct</span>
+        </div>
+
+        <div class="sample-controls">
+          <label class="sr-only" for="pad-select">Piste à modifier</label>
+          <select id="pad-select"></select>
+          <button id="reset-pad" class="button button-quiet" type="button">Réinitialiser</button>
+          <button id="import-sample" class="button button-quiet" type="button">Importer audio</button>
+          <input id="sample-file" type="file" accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a" hidden>
+          <button id="record-sample" class="button button-quiet" type="button">Enregistrer 5 s</button>
+          <button id="stop-recording" class="button button-quiet" type="button" disabled>Stop / assigner</button>
+          <span id="sample-source" class="sample-source">Source : son intégré</span>
+        </div>
+
+        <div class="effect-controls">
+          <div class="range-control">
+            <div class="range-heading">
+              <label for="pad-gain">Volume de la piste</label>
+              <output id="pad-gain-value" for="pad-gain">100 %</output>
+            </div>
+            <input id="pad-gain" type="range" min="0" max="2" step="0.01" value="1">
+          </div>
+          <div class="range-control">
+            <div class="range-heading">
+              <label for="pad-pitch">Hauteur / vitesse</label>
+              <output id="pad-pitch-value" for="pad-pitch">0 demi-ton</output>
+            </div>
+            <input id="pad-pitch" type="range" min="-12" max="12" step="0.5" value="0">
+          </div>
+        </div>
+        <p class="resource-note">Sons importés ou enregistrés limités à 5 s. La hauteur modifie aussi la durée. Les changements s'entendent sur les prochaines notes.</p>
+      </section>
+
+      <section class="grid-panel panel" aria-label="Grille du séquenceur">
+        <div class="grid-heading">
+          <div>
+            <p class="eyebrow">STEP SEQUENCER</p>
+            <h2>Pattern</h2>
+          </div>
+          <p id="step-hint">Clique une case ou utilise une touche pour placer un son. Le pas en lecture est surligné.</p>
+        </div>
+        <div class="grid-scroll">
+          <div id="step-grid" class="step-grid" role="grid" aria-label="Grille de 16 pas"></div>
+        </div>
+      </section>
+
+      <section class="export-panel panel" aria-label="Écoute et export">
+        <div class="export-copy">
+          <strong>Exporter ton mix</strong>
+          <span id="render-info">Crée le WAV quand ta boucle est prête.</span>
+        </div>
+        <div class="export-actions">
+          <button id="create-track" class="button button-primary" type="button" disabled>Créer et écouter</button>
+          <button id="stop-playback" class="button button-quiet" type="button" disabled>Arrêter</button>
+          <a id="download-wav" class="button button-download is-disabled" aria-disabled="true">Télécharger WAV</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p id="app-status" role="status" aria-live="polite">Les sons sont conservés dans ce navigateur; aucun audio n’est envoyé à un serveur.</p>
+      <span>LOVE MUSIC · LOCAL AUDIO</span>
+    </footer>
+  </div>
+</body>
+</html>
