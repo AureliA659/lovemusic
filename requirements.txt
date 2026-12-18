@@ -1,0 +1,6 @@
+librosa
+matplotlib
+numpy
+sounddevice
+soundfile
+yt-dlp
