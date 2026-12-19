@@ -2136,4 +2136,16 @@ async function init() {
   }
 }
 
+if (
+  typeof navigator !== "undefined"
+  && "serviceWorker" in navigator
+  && window.location.protocol === "https:"
+) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch((error) => {
+      console.warn("Service worker indisponible", error);
+    });
+  });
+}
+
 init();
