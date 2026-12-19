@@ -1,6 +1,8 @@
 librosa
 matplotlib
+mido
 numpy
+python-rtmidi
 sounddevice
 soundfile
 yt-dlp

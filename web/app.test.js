@@ -102,5 +102,60 @@ test("la pause annule les sons programmés et la reprise continue au pas suivant
   assert.equal(run("liveNextPosition.step"), 2);
   run("pauseLive(true)");
   assert.equal(elements.get("live-position").textContent, "Boucle à l’arrêt");
+});
+
+test("la timeline assemble les patterns répétés dans l'ordre choisi", () => {
+  const { run } = createSequencer();
+  const result = run(`
+    bpm = 120;
+    const intro = {
+      id: "intro",
+      name: "Intro",
+      bars: 1,
+      pattern: makePattern(1),
+    };
+    const drop = {
+      id: "drop",
+      name: "Drop",
+      bars: 2,
+      pattern: makePattern(2),
+    };
+    intro.pattern[0][0][0] = true;
+    drop.pattern[0][1][4] = true;
+    patterns = [intro, drop];
+    arrangement = ["intro", "drop", "intro"];
+    buildSequenceEvents(PADS.map(() => new Float32Array(10)), true);
+  `);
+
+  assert.equal(result.events.length, 3);
+  assert.equal(result.events[0].start, 0);
+  assert.ok(Math.abs(result.events[1].start - 2.5) < 0.001);
+  assert.ok(Math.abs(result.events[2].start - 6) < 0.001);
+  assert.ok(result.duration >= 8);
   assert.equal(run("liveResumePosition"), null);
+});
+
+test("la timeline globale expose les mesures et convertit le temps visible", () => {
+  const { run } = createSequencer();
+  const result = run(`
+    bpm = 120;
+    patterns = [
+      { id: "a", name: "A", bars: 2, pattern: makePattern(2) },
+      { id: "b", name: "B", bars: 1, pattern: makePattern(1) },
+    ];
+    arrangement = ["a", "b", "a"];
+    timelineZoom = 2;
+    timelineDuration = arrangementTotalBars() * 16 * 60 / bpm / 4;
+    timelineViewStart = 2;
+    const clips = arrangementClips();
+    ({
+      bars: arrangementTotalBars(),
+      starts: clips.map((clip) => clip.startBar),
+      center: timelineXToTime(100, 200),
+    });
+  `);
+
+  assert.equal(result.bars, 5);
+  assert.deepEqual(Array.from(result.starts), [0, 2, 3]);
+  assert.ok(Math.abs(result.center - 4.5) < 0.001);
 });

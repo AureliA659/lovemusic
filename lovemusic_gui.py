@@ -37,16 +37,19 @@ from lovemusic_core import (
 from mixer import Mixer
 from synth import Synth
 from recorder import AudioRecorder
+from dj_ui import DJStudioPanel
 from built_in_sounds import SAMPLE_RATE, ensure_base_sounds
 from sequencer import (
     MAX_BARS,
     MAX_BPM,
+    MAX_PATTERNS,
     MAX_SAMPLE_FRAMES,
     MAX_SAMPLE_SECONDS,
     MIN_BPM,
     SEQUENCER_SOUNDS,
     STEPS_PER_BAR,
     StepSequencer,
+    TrackArrangement,
 )
 
 matplotlib.use("TkAgg")
@@ -265,7 +268,9 @@ class LoveMusicApp:
         self.selected_format_var = tk.StringVar(value=self.format_options[0])
 
         self.base_sounds = ensure_base_sounds()
-        self.sequencer = StepSequencer()
+        self.sequencer_project = TrackArrangement()
+        self.sequencer = self.sequencer_project.patterns[0]
+        self.sequencer_pattern_index = 0
         self.sequencer_pad_gains = [1.0] * len(SEQUENCER_SOUNDS)
         self.sequencer_pad_pitch = [0.0] * len(SEQUENCER_SOUNDS)
         self.sequencer_pad_sample_names = [filename for _, _, filename in SEQUENCER_SOUNDS]
@@ -284,6 +289,9 @@ class LoveMusicApp:
         self.sequencer_keys_held = set()
         self.sequencer_cell_buttons = []
         self.sequencer_step_headers = []
+        self.sequencer_pattern_combo = None
+        self.sequencer_arrangement_listbox = None
+        self.sequencer_arrangement_info_var = tk.StringVar(value="")
         self.sequencer_bar_label = None
         self.sequencer_pad_sample_label = None
         self.sequencer_pad_gain_label = None
@@ -685,6 +693,13 @@ class LoveMusicApp:
             self.sequencer_settings_warning = f"Réglages du séquenceur illisibles : {exc}"
             return
 
+        if isinstance(settings, dict) and isinstance(settings.get("project"), dict):
+            try:
+                self.sequencer_project = TrackArrangement.from_dict(settings["project"])
+                self.sequencer = self.sequencer_project.patterns[0]
+            except (TypeError, ValueError) as exc:
+                self.sequencer_settings_warning = f"Projet du séquenceur ignoré : {exc}"
+
         pads = settings.get("pads", {}) if isinstance(settings, dict) else {}
         if not isinstance(pads, dict):
             self.sequencer_settings_warning = "Réglages du séquenceur invalides; sons de base chargés."
@@ -743,7 +758,12 @@ class LoveMusicApp:
                 "pitch": self.sequencer_pad_pitch[index],
             }
         with temporary_path.open("w", encoding="utf-8") as settings_file:
-            json.dump({"pads": pads}, settings_file, ensure_ascii=False, indent=2)
+            json.dump(
+                {"pads": pads, "project": self.sequencer_project.to_dict()},
+                settings_file,
+                ensure_ascii=False,
+                indent=2,
+            )
         temporary_path.replace(settings_path)
 
     def _sequencer_custom_sample_path(self, pad_index):
@@ -901,10 +921,17 @@ class LoveMusicApp:
     def _build_studio(self, parent):
         self.studio_tabs = ttk.Notebook(parent, style="Studio.TNotebook")
         self.studio_tabs.pack(fill="both", expand=True)
+        self.dj_tab = ttk.Frame(self.studio_tabs, style="Surface.TFrame", padding=10)
         self.deck_tab = ttk.Frame(self.studio_tabs, style="Surface.TFrame", padding=10)
         self.sequencer_tab = ttk.Frame(self.studio_tabs, style="Surface.TFrame", padding=10)
+        self.studio_tabs.add(self.dj_tab, text="DJ")
         self.studio_tabs.add(self.deck_tab, text="Deck")
         self.studio_tabs.add(self.sequencer_tab, text="Séquenceur")
+        self.dj_panel = DJStudioPanel(
+            self.dj_tab,
+            self.set_status,
+            self.log_history,
+        )
         self._build_deck(self.deck_tab)
         self._build_sequencer(self.sequencer_tab)
         self.root.bind_all("<KeyPress>", self._on_sequencer_key_press)
@@ -916,10 +943,42 @@ class LoveMusicApp:
         ttk.Label(intro, text="STEP SEQUENCER", style="CardEyebrow.TLabel").pack(anchor="w")
         ttk.Label(
             intro,
-            text="Compose ta boucle : choisis une mesure, puis place chaque son sur les 16 pas.",
+            text="Crée plusieurs patterns, puis assemble-les dans la timeline pour construire un morceau complet.",
             style="Card.TLabel",
             wraplength=560,
         ).pack(anchor="w", pady=(5, 0))
+
+        pattern_controls = ttk.LabelFrame(
+            parent,
+            text=f"Patterns ({MAX_PATTERNS} maximum)",
+            style="Panel.TLabelframe",
+            padding=8,
+        )
+        pattern_controls.pack(fill="x", pady=(0, 9))
+        self.sequencer_pattern_combo = ttk.Combobox(
+            pattern_controls,
+            state="readonly",
+            width=20,
+        )
+        self.sequencer_pattern_combo.pack(side="left", padx=(0, 5))
+        self.sequencer_pattern_combo.bind(
+            "<<ComboboxSelected>>",
+            self._on_sequencer_pattern_change,
+        )
+        for label, command in (
+            ("Nouveau", self._create_sequencer_pattern),
+            ("Dupliquer", self._duplicate_sequencer_pattern),
+            ("Renommer", self._rename_sequencer_pattern),
+            ("Supprimer", self._delete_sequencer_pattern),
+        ):
+            ttk.Button(
+                pattern_controls,
+                text=label,
+                style="Ghost.TButton",
+                padding=(5, 4),
+                command=command,
+            ).pack(side="left", padx=2)
+        self._refresh_sequencer_pattern_controls()
 
         controls = ttk.Frame(parent, style="Surface.TFrame")
         controls.pack(fill="x", pady=(0, 10))
@@ -931,6 +990,7 @@ class LoveMusicApp:
             increment=1,
             width=5,
             textvariable=self.sequencer_bpm_var,
+            command=self._refresh_sequencer_arrangement,
         ).pack(side="left")
         ttk.Label(controls, text="BPM", style="Card.TLabel").pack(side="left", padx=(5, 14))
 
@@ -1148,7 +1208,59 @@ class LoveMusicApp:
             textvariable=self.sequencer_status_var,
             style="Card.TLabel",
             wraplength=560,
-        ).pack(anchor="w", pady=(3, 0))
+        ).pack(anchor="w", pady=(3, 8))
+
+        arrangement_card = ttk.LabelFrame(
+            parent,
+            text="Timeline du morceau",
+            style="Panel.TLabelframe",
+            padding=8,
+        )
+        arrangement_card.pack(fill="both", expand=True)
+        timeline_row = ttk.Frame(arrangement_card, style="Card.TFrame")
+        timeline_row.pack(fill="both", expand=True)
+        self.sequencer_arrangement_listbox = tk.Listbox(
+            timeline_row,
+            height=4,
+            bg="#0f172a",
+            fg="#e5e7eb",
+            selectbackground="#287d6a",
+            highlightthickness=0,
+            activestyle="none",
+            relief="flat",
+            borderwidth=0,
+            font=("Segoe UI", 9),
+        )
+        self.sequencer_arrangement_listbox.pack(side="left", fill="both", expand=True)
+        timeline_actions = ttk.Frame(timeline_row, style="Card.TFrame")
+        timeline_actions.pack(side="right", fill="y", padx=(7, 0))
+        for label, command in (
+            ("Ajouter le pattern", self._add_sequencer_clip),
+            ("Monter", lambda: self._move_sequencer_clip(-1)),
+            ("Descendre", lambda: self._move_sequencer_clip(1)),
+            ("Retirer", self._remove_sequencer_clip),
+        ):
+            ttk.Button(
+                timeline_actions,
+                text=label,
+                style="Ghost.TButton",
+                padding=(5, 4),
+                command=command,
+            ).pack(fill="x", pady=1)
+        arrangement_footer = ttk.Frame(arrangement_card, style="Card.TFrame")
+        arrangement_footer.pack(fill="x", pady=(7, 0))
+        ttk.Label(
+            arrangement_footer,
+            textvariable=self.sequencer_arrangement_info_var,
+            style="Card.TLabel",
+        ).pack(side="left")
+        ttk.Button(
+            arrangement_footer,
+            text="Créer le morceau complet",
+            style="Accent.TButton",
+            command=self._create_arrangement_track,
+        ).pack(side="right")
+        self._refresh_sequencer_arrangement()
         self._refresh_sequencer_grid()
 
     def _build_deck(self, parent):
@@ -1214,6 +1326,193 @@ class LoveMusicApp:
         self.canvas_frame = ttk.Frame(waveform_card, style="Card.TFrame")
         self.canvas_frame.pack(fill="both", expand=True)
 
+    def _refresh_sequencer_pattern_controls(self):
+        if self.sequencer_pattern_combo is None:
+            return
+        values = [
+            f"{pattern.name} · {pattern.bars} mesure(s)"
+            for pattern in self.sequencer_project.patterns
+        ]
+        self.sequencer_pattern_combo.configure(values=values)
+        selected_index = self.sequencer_project.patterns.index(self.sequencer)
+        self.sequencer_pattern_index = selected_index
+        self.sequencer_pattern_combo.current(selected_index)
+
+    def _select_sequencer_pattern(self, index):
+        if not 0 <= index < len(self.sequencer_project.patterns):
+            return
+        self.sequencer = self.sequencer_project.patterns[index]
+        self.sequencer_pattern_index = index
+        self.sequencer_bar_var.set(min(self.sequencer_bar_var.get(), self.sequencer.bars))
+        self._refresh_sequencer_pattern_controls()
+        self._refresh_sequencer_grid()
+
+    def _on_sequencer_pattern_change(self, _event=None):
+        self._select_sequencer_pattern(self.sequencer_pattern_combo.current())
+
+    def _create_sequencer_pattern(self):
+        if len(self.sequencer_project.patterns) >= MAX_PATTERNS:
+            messagebox.showwarning(
+                "Patterns",
+                f"Le projet contient déjà {MAX_PATTERNS} patterns.",
+            )
+            return
+        name = simpledialog.askstring(
+            "Nouveau pattern",
+            "Nom du pattern :",
+            parent=self.root,
+        )
+        if not name:
+            return
+        try:
+            pattern = self.sequencer_project.create_pattern(name)
+        except ValueError as exc:
+            messagebox.showerror("Patterns", str(exc))
+            return
+        self.sequencer = pattern
+        self.sequencer_bar_var.set(1)
+        self._refresh_sequencer_pattern_controls()
+        self._refresh_sequencer_grid()
+        self._refresh_sequencer_arrangement()
+        self._persist_sequencer_project()
+        self.sequencer_status_var.set(f"Pattern « {pattern.name} » créé.")
+
+    def _duplicate_sequencer_pattern(self):
+        if len(self.sequencer_project.patterns) >= MAX_PATTERNS:
+            messagebox.showwarning(
+                "Patterns",
+                f"Le projet contient déjà {MAX_PATTERNS} patterns.",
+            )
+            return
+        name = simpledialog.askstring(
+            "Dupliquer le pattern",
+            "Nom de la copie :",
+            initialvalue=f"{self.sequencer.name} (copie)",
+            parent=self.root,
+        )
+        if not name:
+            return
+        pattern = self.sequencer_project.create_pattern(
+            name,
+            source=self.sequencer,
+        )
+        self.sequencer = pattern
+        self._refresh_sequencer_pattern_controls()
+        self._refresh_sequencer_grid()
+        self._persist_sequencer_project()
+        self.sequencer_status_var.set(f"Pattern « {pattern.name} » créé depuis une copie.")
+
+    def _rename_sequencer_pattern(self):
+        name = simpledialog.askstring(
+            "Renommer le pattern",
+            "Nouveau nom :",
+            initialvalue=self.sequencer.name,
+            parent=self.root,
+        )
+        if not name:
+            return
+        try:
+            self.sequencer_project.rename_pattern(self.sequencer.pattern_id, name)
+        except ValueError as exc:
+            messagebox.showerror("Patterns", str(exc))
+            return
+        self._refresh_sequencer_pattern_controls()
+        self._refresh_sequencer_arrangement()
+        self._persist_sequencer_project()
+
+    def _delete_sequencer_pattern(self):
+        if len(self.sequencer_project.patterns) == 1:
+            messagebox.showwarning("Patterns", "Le dernier pattern ne peut pas être supprimé.")
+            return
+        pattern_name = self.sequencer.name
+        if not messagebox.askyesno(
+            "Supprimer le pattern",
+            f"Supprimer « {pattern_name} » et ses blocs de la timeline ?",
+            parent=self.root,
+        ):
+            return
+        self.sequencer_project.remove_pattern(self.sequencer.pattern_id)
+        self.sequencer = self.sequencer_project.patterns[0]
+        self.sequencer_bar_var.set(1)
+        self._refresh_sequencer_pattern_controls()
+        self._refresh_sequencer_grid()
+        self._refresh_sequencer_arrangement()
+        self._persist_sequencer_project()
+        self.sequencer_status_var.set(f"Pattern « {pattern_name} » supprimé.")
+
+    def _refresh_sequencer_arrangement(self):
+        if self.sequencer_arrangement_listbox is None:
+            return
+        selection = self.sequencer_arrangement_listbox.curselection()
+        selected_index = selection[0] if selection else None
+        self.sequencer_arrangement_listbox.delete(0, tk.END)
+        for index, pattern_id in enumerate(self.sequencer_project.clip_ids, start=1):
+            pattern = self.sequencer_project.get_pattern(pattern_id)
+            if pattern is not None:
+                self.sequencer_arrangement_listbox.insert(
+                    tk.END,
+                    f"{index:02d}  {pattern.name}  ·  {pattern.bars} mesure(s)",
+                )
+        if selected_index is not None and self.sequencer_project.clip_ids:
+            self.sequencer_arrangement_listbox.selection_set(
+                min(selected_index, len(self.sequencer_project.clip_ids) - 1)
+            )
+        try:
+            duration = self.sequencer_project.duration_seconds(
+                int(self.sequencer_bpm_var.get())
+            )
+        except (TypeError, ValueError, tk.TclError):
+            duration = 0.0
+        self.sequencer_arrangement_info_var.set(
+            f"{len(self.sequencer_project.clip_ids)} bloc(s) · environ {duration:.1f} s"
+        )
+
+    def _selected_sequencer_clip_index(self):
+        selection = self.sequencer_arrangement_listbox.curselection()
+        return selection[0] if selection else None
+
+    def _add_sequencer_clip(self):
+        self.sequencer_project.add_clip(self.sequencer.pattern_id)
+        self._refresh_sequencer_arrangement()
+        self._persist_sequencer_project()
+        self.sequencer_status_var.set(
+            f"« {self.sequencer.name} » ajouté à la fin de la timeline."
+        )
+
+    def _remove_sequencer_clip(self):
+        index = self._selected_sequencer_clip_index()
+        if index is None:
+            messagebox.showinfo("Timeline", "Sélectionne un bloc à retirer.")
+            return
+        if len(self.sequencer_project.clip_ids) == 1:
+            messagebox.showwarning(
+                "Timeline",
+                "Le morceau doit conserver au moins un bloc.",
+            )
+            return
+        self.sequencer_project.remove_clip(index)
+        self._refresh_sequencer_arrangement()
+        self._persist_sequencer_project()
+
+    def _move_sequencer_clip(self, direction):
+        index = self._selected_sequencer_clip_index()
+        if index is None:
+            messagebox.showinfo("Timeline", "Sélectionne un bloc à déplacer.")
+            return
+        if self.sequencer_project.move_clip(index, direction):
+            self._refresh_sequencer_arrangement()
+            self.sequencer_arrangement_listbox.selection_set(index + direction)
+            self._persist_sequencer_project()
+
+    def _persist_sequencer_project(self):
+        try:
+            self._save_sequencer_settings()
+        except OSError as exc:
+            messagebox.showerror(
+                "Projet du séquenceur",
+                f"Impossible de sauvegarder le projet :\n{exc}",
+            )
+
     def _refresh_sequencer_grid(self):
         if self.sequencer_bar_label is None:
             return
@@ -1249,6 +1548,7 @@ class LoveMusicApp:
             f"{sound_name} {action} — mesure {current_bar + 1}, pas {step + 1}."
         )
         self._refresh_sequencer_grid()
+        self._persist_sequencer_project()
 
     def _change_sequencer_measure(self, direction):
         current_bar = self.sequencer_bar_var.get()
@@ -1262,12 +1562,16 @@ class LoveMusicApp:
         self.sequencer.set_bars(new_count)
         self.sequencer_bar_var.set(min(self.sequencer_bar_var.get(), new_count))
         self.sequencer_status_var.set(f"Séquence réglée sur {new_count} mesure(s).")
+        self._refresh_sequencer_pattern_controls()
+        self._refresh_sequencer_arrangement()
         self._refresh_sequencer_grid()
+        self._persist_sequencer_project()
 
     def _clear_sequencer(self):
         self.sequencer.clear()
         self.sequencer_status_var.set("Grille effacée.")
         self._refresh_sequencer_grid()
+        self._persist_sequencer_project()
 
     def _on_sequencer_key_press(self, event):
         if self.studio_tabs.select() != str(self.sequencer_tab):
@@ -1329,6 +1633,42 @@ class LoveMusicApp:
         if self.current_track is None or self.current_track.path.resolve() != output_path.resolve():
             return
         self.sequencer_status_var.set(f"Morceau créé : {output_path.name}")
+        self.studio_tabs.select(self.deck_tab)
+        self.play_selection()
+
+    def _create_arrangement_track(self):
+        if self.sequencer_project.is_empty():
+            messagebox.showwarning(
+                "Morceau complet",
+                "La timeline ne contient aucun son. Ajoute des notes aux patterns utilisés.",
+            )
+            return
+        try:
+            bpm = int(self.sequencer_bpm_var.get())
+            samples = self.sequencer_project.render(
+                self.sequencer_samples,
+                bpm,
+                self.sequencer_pad_gains,
+                self.sequencer_pad_pitch,
+            )
+            EDITED_DIR.mkdir(parents=True, exist_ok=True)
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            output_path = EDITED_DIR / f"track_{bpm}bpm_{timestamp}.wav"
+            sf.write(output_path, samples, SAMPLE_RATE, subtype="PCM_16")
+        except (TypeError, ValueError, OSError, RuntimeError, tk.TclError) as exc:
+            messagebox.showerror(
+                "Morceau complet",
+                f"Impossible de créer le morceau :\n{exc}",
+            )
+            self.sequencer_status_var.set(f"Erreur de création : {exc}")
+            return
+
+        self.load_audio(output_path)
+        if self.current_track is None or self.current_track.path.resolve() != output_path.resolve():
+            return
+        self.sequencer_status_var.set(
+            f"Morceau complet créé : {output_path.name}"
+        )
         self.studio_tabs.select(self.deck_tab)
         self.play_selection()
 
@@ -2140,6 +2480,9 @@ class LoveMusicApp:
 
         # Arrête la lecture
         self.stop_playback("Fermeture")
+
+        if hasattr(self, "dj_panel"):
+            self.dj_panel.close()
 
         # Ferme l'app
         self.root.destroy()

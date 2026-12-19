@@ -34,6 +34,149 @@
         <div class="intro-badge"><span aria-hidden="true">●</span> 9 sons intégrés · 16 pas</div>
       </section>
 
+      <nav class="workspace-tabs" aria-label="Espaces LoveMusic">
+        <button class="workspace-tab is-active" type="button" data-workspace="studio">Studio</button>
+        <button class="workspace-tab" type="button" data-workspace="media">Télécharger & bibliothèque</button>
+      </nav>
+
+      <section class="media-panel panel is-hidden" aria-label="Téléchargement et bibliothèque">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">MUSIQUES LOCALES</p>
+            <h2>Télécharger puis réutiliser</h2>
+          </div>
+          <span id="media-server-status" class="processing-note">Vérification du serveur…</span>
+        </div>
+        <form id="download-form" class="download-form">
+          <label for="media-url">Lien YouTube ou autre lien compatible</label>
+          <div class="download-fields">
+            <input id="media-url" type="url" placeholder="https://…" autocomplete="url" required>
+            <select id="media-format" aria-label="Format du téléchargement">
+              <option value="1">MP3</option>
+              <option value="2">WAV</option>
+            </select>
+            <button id="analyze-media" class="button button-quiet" type="button">Analyser</button>
+            <button id="download-media" class="button button-primary" type="submit">Télécharger</button>
+          </div>
+          <p id="media-result" class="resource-note">Le média est traité sur ce poste par le serveur LoveMusic local.</p>
+        </form>
+        <section id="sample-editor" class="sample-editor is-hidden" aria-labelledby="sample-editor-title">
+          <div class="sample-editor-heading">
+            <div>
+              <p class="eyebrow">ÉDITER UN EXTRAIT</p>
+              <h2 id="sample-editor-title">Choisis un son dans la bibliothèque</h2>
+              <p id="sample-editor-meta" class="resource-note"></p>
+            </div>
+            <button id="close-sample-editor" class="icon-button" type="button" aria-label="Fermer l'éditeur">×</button>
+          </div>
+          <audio id="sample-preview" controls preload="metadata"></audio>
+          <div class="sample-editor-grid">
+            <label>
+              Début
+              <div class="sample-editor-control">
+                <input id="sample-start" type="range" min="0" max="1" step="0.05" value="0">
+                <output id="sample-start-value">0,0 s</output>
+              </div>
+            </label>
+            <label>
+              Durée
+              <div class="sample-editor-control">
+                <input id="sample-duration" type="range" min="0.1" max="5" step="0.1" value="5">
+                <output id="sample-duration-value">5,0 s</output>
+              </div>
+            </label>
+            <label>
+              Volume
+              <div class="sample-editor-control">
+                <input id="sample-gain" type="range" min="0" max="2" step="0.05" value="1">
+                <output id="sample-gain-value">100 %</output>
+              </div>
+            </label>
+            <label>
+              Hauteur / vitesse
+              <div class="sample-editor-control">
+                <input id="sample-pitch" type="range" min="-12" max="12" step="0.5" value="0">
+                <output id="sample-pitch-value">0 demi-ton</output>
+              </div>
+            </label>
+            <label>
+              Piste cible
+              <select id="sample-target-pad"></select>
+            </label>
+          </div>
+          <div class="sample-editor-actions">
+            <button id="preview-sample" class="button button-quiet" type="button">Écouter l'extrait</button>
+            <button id="apply-library-sample" class="button button-primary" type="button">Utiliser cet extrait</button>
+          </div>
+        </section>
+        <div class="library-heading">
+          <div>
+            <p class="eyebrow">BIBLIOTHÈQUE</p>
+            <h2>Musiques téléchargées</h2>
+          </div>
+          <button id="refresh-library" class="button button-quiet" type="button">Actualiser</button>
+        </div>
+        <div id="media-library" class="media-library" aria-live="polite"></div>
+      </section>
+
+      <section class="timeline-panel panel" aria-label="Timeline du morceau">
+        <div class="section-heading timeline-heading">
+          <div>
+            <p class="eyebrow">MORCEAU COMPLET</p>
+            <h2>Vue d'ensemble et édition</h2>
+          </div>
+          <span id="timeline-summary" class="processing-note">0 mesure · 0,0 s</span>
+        </div>
+        <div class="timeline-toolbar">
+          <button id="timeline-play" class="button button-primary" type="button" disabled>▶ Lire depuis le curseur</button>
+          <button id="timeline-stop" class="button button-quiet" type="button" disabled>■ Arrêter</button>
+          <button id="timeline-loop" class="button button-quiet" type="button">↻ Boucle sélection</button>
+          <label for="timeline-zoom">ZOOM</label>
+          <input id="timeline-zoom" type="range" min="1" max="20" step="0.5" value="1">
+          <output id="timeline-zoom-value">100 %</output>
+          <span id="timeline-position" class="timeline-position">00:00.000</span>
+        </div>
+        <div id="timeline-viewport" class="timeline-viewport">
+          <canvas id="timeline-canvas" height="190" aria-label="Waveform complète du morceau"></canvas>
+        </div>
+        <div class="timeline-help">
+          <span>Clic : placer le curseur · Glisser : sélectionner · Double-clic : éditer le pattern</span>
+          <span id="timeline-selection">Aucune sélection</span>
+        </div>
+        <div class="timeline-overview">
+          <canvas id="timeline-minimap" height="38" aria-label="Mini-carte du morceau"></canvas>
+          <div id="timeline-window" class="timeline-window"></div>
+        </div>
+      </section>
+
+      <section class="project-panel panel" aria-label="Patterns et arrangement">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">ARRANGEMENT</p>
+            <h2>Construis ton morceau</h2>
+          </div>
+          <span id="arrangement-summary" class="processing-note">1 pattern · 1 bloc</span>
+        </div>
+        <div class="pattern-controls">
+          <label for="pattern-select">PATTERN ACTIF</label>
+          <select id="pattern-select"></select>
+          <button id="new-pattern" class="button button-quiet" type="button">Nouveau</button>
+          <button id="duplicate-pattern" class="button button-quiet" type="button">Dupliquer</button>
+          <button id="rename-pattern" class="button button-quiet" type="button">Renommer</button>
+          <button id="delete-pattern" class="button button-quiet" type="button">Supprimer</button>
+        </div>
+        <div class="arrangement-layout">
+          <ol id="arrangement-list" class="arrangement-list" aria-label="Timeline du morceau"></ol>
+          <div class="arrangement-actions">
+            <button id="add-arrangement" class="button button-quiet" type="button">Ajouter le pattern</button>
+            <button id="move-arrangement-up" class="icon-button" type="button" aria-label="Monter le bloc">↑</button>
+            <button id="move-arrangement-down" class="icon-button" type="button" aria-label="Descendre le bloc">↓</button>
+            <button id="remove-arrangement" class="button button-quiet" type="button">Retirer</button>
+            <button id="create-track" class="button button-primary" type="button" disabled>Créer le morceau</button>
+          </div>
+        </div>
+      </section>
+
       <section class="transport-panel panel" aria-label="Réglages de la séquence">
         <div class="live-controls" aria-label="Lecture en boucle">
           <button id="live-play" class="button button-primary" type="button" disabled>▶ Lire la boucle</button>
@@ -122,7 +265,7 @@
           <span id="render-info">Crée le WAV quand ta boucle est prête.</span>
         </div>
         <div class="export-actions">
-          <button id="create-track" class="button button-primary" type="button" disabled>Créer et écouter</button>
+          <button id="create-pattern" class="button button-primary" type="button" disabled>Créer le pattern</button>
           <button id="stop-playback" class="button button-quiet" type="button" disabled>Arrêter</button>
           <a id="download-wav" class="button button-download is-disabled" aria-disabled="true">Télécharger WAV</a>
         </div>
@@ -130,7 +273,7 @@
     </main>
 
     <footer class="footer">
-      <p id="app-status" role="status" aria-live="polite">Les sons sont conservés dans ce navigateur; aucun audio n’est envoyé à un serveur.</p>
+      <p id="app-status" role="status" aria-live="polite">Les sons restent locaux ; les téléchargements passent uniquement par le serveur LoveMusic de ce poste.</p>
       <span>LOVE MUSIC · LOCAL AUDIO</span>
     </footer>
   </div>
