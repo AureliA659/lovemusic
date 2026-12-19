@@ -138,9 +138,10 @@ Le dépôt est préparé pour Cloudflare Pages :
 1. connecte-toi à Cloudflare et ouvre **Workers & Pages** ;
 2. clique sur **Create application → Pages → Import an existing Git repository** ;
 3. sélectionne le dépôt GitHub contenant LoveMusic ;
-4. laisse la commande de build vide ;
+4. indique `npm run build` comme commande de build ;
 5. définis `web` comme dossier de sortie ;
-6. lance le premier déploiement.
+6. laisse la commande de déploiement vide : Cloudflare Pages publie lui-même le dossier `web` ;
+7. lance le premier déploiement.
 
 Cloudflare fournit gratuitement une adresse `https://<nom>.pages.dev` avec HTTPS. Tu peux aussi lancer manuellement depuis la racine :
 

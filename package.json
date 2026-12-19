@@ -1,0 +1,13 @@
+{
+  "name": "lovemusic-static",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "build": "node -e \"const fs=require('fs'); if (!fs.existsSync('web/index.html')) process.exit(1); console.log('Static site ready in web/')\"",
+    "deploy": "wrangler pages deploy web --project-name lovemusic",
+    "test": "node --test web/app.test.js"
+  },
+  "devDependencies": {
+    "wrangler": "4.107.0"
+  }
+}
