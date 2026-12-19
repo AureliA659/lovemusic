@@ -60,6 +60,15 @@
           </div>
           <p id="media-result" class="resource-note">Le média est traité sur ce poste par le serveur LoveMusic local.</p>
         </form>
+        <section id="browser-import" class="browser-import">
+          <div>
+            <p class="eyebrow">BIBLIOTHÈQUE PRIVÉE DU NAVIGATEUR</p>
+            <h2>Ajoute tes propres fichiers</h2>
+            <p class="resource-note">Les fichiers restent sur cet appareil et ne sont jamais envoyés à un serveur.</p>
+          </div>
+          <button id="import-library-button" class="button button-primary" type="button">Importer des musiques</button>
+          <input id="library-files" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.webm,.aac,.opus" multiple hidden>
+        </section>
         <section id="sample-editor" class="sample-editor is-hidden" aria-labelledby="sample-editor-title">
           <div class="sample-editor-heading">
             <div>
@@ -273,7 +282,7 @@
     </main>
 
     <footer class="footer">
-      <p id="app-status" role="status" aria-live="polite">Les sons restent locaux ; les téléchargements passent uniquement par le serveur LoveMusic de ce poste.</p>
+      <p id="app-status" role="status" aria-live="polite">Tes fichiers importés restent sur ton appareil ; aucun audio personnel n'est envoyé à un serveur.</p>
       <span>LOVE MUSIC · LOCAL AUDIO</span>
     </footer>
   </div>

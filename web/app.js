@@ -11,8 +11,9 @@ const MAX_BPM = 240;
 const STEPS_PER_BAR = 16;
 const STATE_KEY = "lovemusic.web-sequencer.v1";
 const DATABASE_NAME = "lovemusic-web-sequencer";
-const DATABASE_VERSION = 1;
+const DATABASE_VERSION = 2;
 const SAMPLE_STORE = "pad-samples";
+const LIBRARY_STORE = "browser-library";
 
 const PADS = [
   { key: "A", name: "Kick", file: "01_Kick.wav" },
@@ -93,6 +94,8 @@ const elements = {
   timelinePosition: document.getElementById("timeline-position"),
   timelineSummary: document.getElementById("timeline-summary"),
   timelineSelection: document.getElementById("timeline-selection"),
+  importLibraryButton: document.getElementById("import-library-button"),
+  libraryFiles: document.getElementById("library-files"),
 };
 
 const padSamples = new Array(PADS.length).fill(null);
@@ -152,6 +155,8 @@ let timelineEnvelope = new Float32Array(0);
 let timelinePlaybackStartedAt = 0;
 let timelinePlaybackOffset = 0;
 let timelinePlaybackFrame = null;
+let hasLocalServer = false;
+const libraryObjectUrls = new Set();
 
 function clamp(value, minimum, maximum) {
   return Math.max(minimum, Math.min(maximum, value));
@@ -282,7 +287,7 @@ function renderLibrary() {
   if (libraryItems.length === 0) {
     const empty = document.createElement("p");
     empty.className = "resource-note";
-    empty.textContent = "Aucun téléchargement pour le moment.";
+    empty.textContent = "Aucun fichier dans la bibliothèque. Importe une musique depuis cet appareil.";
     elements.mediaLibrary.append(empty);
     return;
   }
@@ -322,6 +327,14 @@ function renderLibrary() {
     download.download = item.filename;
     download.textContent = "Télécharger";
     actions.append(use, download);
+    if (item.browserOnly) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "button button-quiet media-item-delete";
+      remove.textContent = "Supprimer";
+      remove.addEventListener("click", () => deleteBrowserLibraryItem(item));
+      actions.append(remove);
+    }
     card.append(actions);
     elements.mediaLibrary.append(card);
   });
@@ -329,16 +342,107 @@ function renderLibrary() {
 
 async function loadLibrary() {
   elements.refreshLibrary.disabled = true;
+  libraryObjectUrls.forEach((url) => URL.revokeObjectURL(url));
+  libraryObjectUrls.clear();
+  let browserItems = [];
   try {
-    const payload = await requestJson("/api/library");
-    libraryItems = payload.items || [];
-    renderLibrary();
-    elements.mediaServerStatus.textContent = `${libraryItems.length} fichier(s) local(aux)`;
+    browserItems = await getBrowserLibraryItems();
   } catch (error) {
-    elements.mediaServerStatus.textContent = "Serveur local requis";
     setMediaResult(error.message, true);
+  }
+  let serverItems = [];
+  if (hasLocalServer) {
+    try {
+      const payload = await requestJson("/api/library");
+      serverItems = payload.items || [];
+    } catch (error) {
+      hasLocalServer = false;
+      setMediaResult(`Le serveur local s'est arrêté : ${error.message}`, true);
+    }
+  }
+  libraryItems = [...browserItems, ...serverItems]
+    .sort((left, right) => (right.modified || 0) - (left.modified || 0));
+  renderLibrary();
+  elements.mediaServerStatus.textContent = hasLocalServer
+    ? `${libraryItems.length} fichier(s) local(aux)`
+    : "Stockage privé dans ce navigateur";
+  elements.refreshLibrary.disabled = false;
+}
+
+async function getBrowserLibraryItems() {
+  const database = await getDatabase();
+  const transaction = database.transaction(LIBRARY_STORE, "readonly");
+  const request = transaction.objectStore(LIBRARY_STORE).getAll();
+  const records = await new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("Impossible de lire la bibliothèque du navigateur."));
+  });
+  return records
+    .filter((record) => record.blob instanceof Blob)
+    .map((record) => {
+      const url = URL.createObjectURL(record.blob);
+      libraryObjectUrls.add(url);
+      return {
+        id: record.id,
+        name: record.name,
+        filename: record.filename,
+        extension: record.extension,
+        size: record.size,
+        modified: record.modified,
+        url,
+        browserOnly: true,
+      };
+    });
+}
+
+async function importBrowserLibrary(files) {
+  const audioFiles = [...files].filter((file) => file.type.startsWith("audio/"));
+  if (audioFiles.length === 0) {
+    setMediaResult("Choisis au moins un fichier audio.", true);
+    return;
+  }
+  elements.importLibraryButton.disabled = true;
+  setMediaResult(`Import de ${audioFiles.length} fichier(s) dans ce navigateur…`);
+  try {
+    const database = await getDatabase();
+    const transaction = database.transaction(LIBRARY_STORE, "readwrite");
+    const store = transaction.objectStore(LIBRARY_STORE);
+    audioFiles.forEach((file) => {
+      const extension = file.name.split(".").pop()?.toLowerCase() || "audio";
+      store.put({
+        id: `${Date.now()}-${file.name}-${Math.random().toString(36).slice(2)}`,
+        name: file.name.replace(/\.[^.]+$/, ""),
+        filename: file.name,
+        extension,
+        size: file.size,
+        modified: Date.now(),
+        blob: file,
+      });
+    });
+    await transactionComplete(transaction);
+    setMediaResult(
+      `${audioFiles.length} fichier(s) ajouté(s). Ils restent uniquement dans ce navigateur.`,
+    );
+    await loadLibrary();
+  } catch (error) {
+    setMediaResult(`Import impossible : ${error.message}`, true);
   } finally {
-    elements.refreshLibrary.disabled = false;
+    elements.importLibraryButton.disabled = false;
+    elements.libraryFiles.value = "";
+  }
+}
+
+async function deleteBrowserLibraryItem(item) {
+  if (!window.confirm(`Supprimer « ${item.filename} » de ce navigateur ?`)) return;
+  try {
+    const database = await getDatabase();
+    const transaction = database.transaction(LIBRARY_STORE, "readwrite");
+    transaction.objectStore(LIBRARY_STORE).delete(item.id);
+    await transactionComplete(transaction);
+    await loadLibrary();
+    setMediaResult(`« ${item.filename} » supprimé de la bibliothèque de ce navigateur.`);
+  } catch (error) {
+    setMediaResult(`Suppression impossible : ${error.message}`, true);
   }
 }
 
@@ -1114,6 +1218,9 @@ function getDatabase() {
         if (!request.result.objectStoreNames.contains(SAMPLE_STORE)) {
           request.result.createObjectStore(SAMPLE_STORE, { keyPath: "padIndex" });
         }
+        if (!request.result.objectStoreNames.contains(LIBRARY_STORE)) {
+          request.result.createObjectStore(LIBRARY_STORE, { keyPath: "id" });
+        }
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error || new Error("Impossible d'ouvrir le stockage local."));
@@ -1763,6 +1870,10 @@ function initEvents() {
   elements.analyzeMedia.addEventListener("click", analyzeMediaUrl);
   elements.downloadForm.addEventListener("submit", downloadMediaUrl);
   elements.refreshLibrary.addEventListener("click", loadLibrary);
+  elements.importLibraryButton.addEventListener("click", () => elements.libraryFiles.click());
+  elements.libraryFiles.addEventListener("change", () => {
+    importBrowserLibrary(elements.libraryFiles.files);
+  });
   elements.timelineZoom.addEventListener("input", () => setTimelineZoom(elements.timelineZoom.value));
   elements.timelinePlay.addEventListener("click", playTimeline);
   elements.timelineStop.addEventListener("click", () => {
@@ -1995,14 +2106,19 @@ async function init() {
   renderTimeline();
   requestJson("/api/health")
     .then(() => {
+      hasLocalServer = true;
       elements.mediaServerStatus.textContent = "Serveur local prêt";
+      elements.downloadForm.classList.remove("is-hidden");
+      setMediaResult("Le téléchargement serveur est disponible sur ce poste.");
     })
     .catch(() => {
-      elements.mediaServerStatus.textContent = "Serveur local requis";
+      hasLocalServer = false;
+      elements.downloadForm.classList.add("is-hidden");
+      elements.mediaServerStatus.textContent = "Mode public · stockage privé";
       setMediaResult(
-        "Lance web_server.py pour activer le téléchargement et la bibliothèque.",
-        true,
+        "Importe une musique depuis ton appareil : elle reste dans ce navigateur et n'est jamais envoyée.",
       );
+      loadLibrary();
     });
   try {
     await preloadSampleBytes();

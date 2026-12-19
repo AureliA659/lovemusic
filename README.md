@@ -129,7 +129,28 @@ Le séquenceur web est dans le dossier `web\`. Lance le serveur local LoveMusic 
 
 Puis ouvre [http://localhost:8000](http://localhost:8000).
 
-Le téléchargement fonctionne uniquement avec ce serveur local et `yt-dlp`. Pour héberger uniquement le séquenceur sur un service statique, copie le contenu de `web\`; l'onglet téléchargement demandera alors de lancer `web_server.py`.
+Le téléchargement fonctionne uniquement avec ce serveur local et `yt-dlp`. En hébergement statique, le formulaire de téléchargement est masqué automatiquement et la bibliothèque utilise les fichiers privés du navigateur.
+
+## Publier gratuitement sur Cloudflare Pages
+
+Le dépôt est préparé pour Cloudflare Pages :
+
+1. connecte-toi à Cloudflare et ouvre **Workers & Pages** ;
+2. clique sur **Create application → Pages → Import an existing Git repository** ;
+3. sélectionne le dépôt GitHub contenant LoveMusic ;
+4. laisse la commande de build vide ;
+5. définis `web` comme dossier de sortie ;
+6. lance le premier déploiement.
+
+Cloudflare fournit gratuitement une adresse `https://<nom>.pages.dev` avec HTTPS. Tu peux aussi lancer manuellement depuis la racine :
+
+```powershell
+npx wrangler pages deploy web --project-name lovemusic
+```
+
+Wrangler demande une connexion Cloudflare lors de la première utilisation, mais les visiteurs n'ont aucun compte à créer.
+
+Sur Cloudflare, chaque visiteur clique sur **Importer des musiques**. Les fichiers restent dans IndexedDB sur son appareil, ne sont pas envoyés à Cloudflare et restent invisibles des autres utilisateurs. Ils doivent être réimportés si l'utilisateur vide les données du site ou change d'appareil.
 
 ### Utilisation
 
