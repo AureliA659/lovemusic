@@ -1,56 +1,133 @@
 # LoveMusic DJ Studio
 
-Application desktop Python pour télécharger, écouter, analyser, découper et enregistrer de l'audio.
+LoveMusic est un studio audio local disponible en deux versions :
+
+- une **application desktop Python** pour télécharger, écouter, analyser, éditer et mixer de l'audio ;
+- un **séquenceur web autonome** pour composer rapidement des boucles et les exporter en WAV.
 
 ## Fonctionnalités
 
-- Téléchargement via YouTube avec sélection MP3, WAV, MP4 ou WEBM.
-- Visualisation de waveform, BPM estimé, zoom et sélection temporelle.
-- Lecture normale ou en boucle, avec vitesse réglable de 0.25x à 4x.
-- Découpe, conversion MP3, volume, vitesse de fichier et normalisation FFmpeg.
-- Fusion de plusieurs pistes.
-- Mixer multichannel, pads synthétiseur et enregistrement microphone.
-- Sons de base disponibles automatiquement : kick, snare, hats, clap, basses, lead et riser.
-- Séquenceur 16 pas avec neuf sons intégrés, tempo réglable et jusqu'à 32 mesures.
-- Import et enregistrement de sons courts, avec volume et hauteur réglables par piste.
-- Fenêtre adaptée à la résolution écran au lancement.
+### Application desktop
 
-## Créer un morceau
+- Téléchargement depuis YouTube au format MP3, WAV, MP4 ou WEBM.
+- Affichage de la forme d'onde, estimation du BPM, zoom et sélection temporelle.
+- Lecture normale ou en boucle, avec vitesse réglable de 0,25× à 4×.
+- Découpe et conversion MP3, réglage du volume et de la vitesse, normalisation audio avec FFmpeg.
+- Fusion de plusieurs fichiers audio.
+- Mixer à 8 voies, pads de synthétiseur et enregistrement du microphone.
+- Séquenceur 16 pas, de 1 à 32 mesures, avec tempo réglable de 40 à 240 BPM.
+- Neuf sons intégrés : kick, snare, hi-hats, clap, basses, lead et riser.
+- Import ou enregistrement de sons personnalisés de 5 secondes maximum.
+- Réglage du volume et de la hauteur de chaque piste.
+- Sauvegarde automatique du pattern, des échantillons et des réglages du séquenceur.
+- Interface adaptée à la résolution de l'écran au démarrage.
 
-1. Ouvre l'onglet **Séquenceur** au centre de la fenêtre.
-2. Choisis une mesure et place les sons en cliquant sur les cases, ou avec les touches AZERTY :
-   `A` kick, `Z` snare, `E` hat fermé, `R` hat ouvert, `T` clap,
-   `Q` basse C1, `S` basse C2, `D` lead C4, `F` riser.
-3. Les touches ajoutent un son au pas sélectionné puis avancent le curseur. Les flèches gauche/droite déplacent le curseur.
-4. Dans **Modifier le son de la piste**, importe un fichier audio ou enregistre jusqu'à 5 secondes pour la piste sélectionnée. Volume et hauteur/vitesse s'appliquent à toutes les occurrences de cette piste; **Réinitialiser** restaure le son d'origine.
-5. Règle le tempo (120 BPM par défaut) et clique sur **Créer et écouter le WAV**.
+### Séquenceur web
 
-Les échantillons personnalisés et les réglages sont conservés dans `downloads/`. Les sons sont limités à 5 secondes et traités hors du flux audio; le morceau est enregistré en WAV dans `downloads/edited/`, chargé dans le Deck et lu immédiatement.
+- Fonctionne entièrement dans le navigateur, sans serveur applicatif ni API externe.
+- Lecture en boucle avec modification de la grille, du tempo et des sons pendant la lecture.
+- Import audio et enregistrement du microphone.
+- Export WAV normalisé et disponible au téléchargement.
+- Conservation du pattern et des échantillons dans le stockage du navigateur.
+- Hébergement possible sur n'importe quel service de fichiers statiques.
 
-## Installation
+## Prérequis
+
+Pour l'application desktop :
+
+- Python 3.12 recommandé ;
+- `tkinter`, généralement fourni avec Python ;
+- une entrée audio et une sortie audio compatibles avec `sounddevice` ;
+- FFmpeg et FFprobe pour les téléchargements convertis et les traitements audio.
+
+Le séquenceur web nécessite uniquement un navigateur récent. L'enregistrement du microphone doit être utilisé depuis `localhost` ou une page HTTPS.
+
+## Installation de l'application desktop
+
+Depuis la racine du projet, crée et active un environnement virtuel :
 
 ```powershell
-.venv\Scripts\python.exe -m pip install -r requirements.txt
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 ```
 
-FFmpeg doit être disponible dans `PATH` ou via la variable `FFMPEG_PATH`.
+Vérifie ensuite que FFmpeg est accessible :
 
-## Version web du séquenceur
+```powershell
+ffmpeg -version
+ffprobe -version
+```
 
-La version web autonome est dans `web/`. Elle reprend le séquenceur, les neuf sons générés localement, l'import/enregistrement d'échantillons courts, les réglages par piste et l'export WAV. Elle n'utilise ni serveur audio, ni API payante, ni ressource audio distante. Les patterns sont conservés dans le navigateur et les échantillons personnalisés dans son stockage local.
+Si les exécutables ne sont pas dans le `PATH`, place FFmpeg dans l'un des emplacements reconnus par le projet (`ffmpeg\bin`, `C:\ffmpeg\bin`, etc.) ou définis la variable d'environnement :
 
-Depuis la racine du projet, lance un petit serveur statique :
+```powershell
+$env:FFMPEG_PATH = "C:\chemin\vers\ffmpeg\bin"
+```
+
+## Lancer l'application desktop
+
+```powershell
+.\.venv\Scripts\python.exe lovemusic.py
+```
+
+Les fichiers téléchargés sont enregistrés dans `downloads\`. Les découpes, conversions, fusions et enregistrements générés sont placés dans `downloads\edited\`.
+
+## Créer un morceau avec le séquenceur desktop
+
+1. Ouvre l'onglet **Séquenceur**.
+2. Choisis une mesure puis place les sons sur les 16 pas.
+3. Utilise les touches AZERTY pour composer plus rapidement :
+   - `A` kick, `Z` snare, `E` hat fermé, `R` hat ouvert, `T` clap ;
+   - `Q` basse C1, `S` basse C2, `D` lead C4, `F` riser.
+4. Chaque touche ajoute le son au pas sélectionné puis avance le curseur. Les flèches gauche et droite déplacent le curseur.
+5. Dans **Modifier le son de la piste**, importe ou enregistre un échantillon, puis ajuste son volume et sa hauteur.
+6. Règle le tempo et clique sur **Créer et écouter le WAV**.
+
+Les réglages personnalisés sont appliqués lors du rendu audio. Le morceau généré est conservé dans `downloads\edited\`, chargé dans le Deck puis lu immédiatement.
+
+## Lancer le séquenceur web
+
+Le séquenceur web est autonome dans le dossier `web\`. Lance un serveur statique depuis la racine du projet :
 
 ```powershell
 python -m http.server 8000 --directory web
 ```
 
-Ouvre ensuite `http://localhost:8000`. L'accès au microphone nécessite `localhost` ou un hébergement HTTPS. Seul le dossier `web/` est nécessaire pour héberger cette version sur un service statique.
+Puis ouvre [http://localhost:8000](http://localhost:8000).
 
-Clique sur **Lire la boucle** pour écouter les mesures en continu : les modifications de grille, de tempo et de son s'appliquent aux prochaines notes, avec un court délai de planification. Le contour orange indique le pas joué dans la mesure affichée; l'indicateur de lecture précise la mesure courante. **Pause** reprend au pas suivant et **Recommencer** revient au curseur de la grille. La lecture se met en pause si la page est masquée. **Créer et écouter** arrête la boucle et génère le WAV séparément. La lecture en boucle utilise une protection contre les pics audio et peut donc sonner légèrement différemment du WAV normalisé.
+Pour déployer cette version, copie uniquement le contenu du dossier `web\` vers un hébergement statique.
 
-## Lancement
+### Utilisation
+
+- **Lire la boucle** lance une lecture continue ; les modifications sont appliquées aux prochaines notes.
+- **Pause** conserve la position et **Recommencer** revient au début.
+- Le contour orange indique le pas actuellement joué.
+- Les changements de volume, de hauteur ou d'échantillon peuvent légèrement différer du rendu WAV à cause de la protection contre les pics utilisée pendant la lecture en direct.
+- **Créer et écouter** arrête la boucle, normalise le mix et permet de le télécharger en WAV.
+- La lecture s'interrompt automatiquement lorsque l'onglet est masqué.
+
+## Tests
+
+Les tests du séquenceur web utilisent le test runner intégré à Node.js :
 
 ```powershell
-.venv\Scripts\python.exe lovemusic.py
+node --test web\app.test.js
 ```
+
+## Structure du projet
+
+- `lovemusic.py` : point d'entrée desktop ;
+- `lovemusic_gui.py` : interface graphique, lecteur, séquenceur et contrôles ;
+- `lovemusic_core.py` : téléchargement et traitement avec FFmpeg ;
+- `mixer.py`, `synth.py`, `recorder.py` : mixage, synthèse et capture audio ;
+- `sequencer.py`, `built_in_sounds.py` : moteur du séquenceur et sons intégrés ;
+- `web\` : version web statique et ses tests.
+
+## Notes
+
+- Les sons et les paramètres du séquenceur desktop sont conservés localement dans `downloads\`.
+- Les données du séquenceur web restent dans le stockage local du navigateur.
+- Aucun audio n'est envoyé vers un serveur par la version web.
+- Le téléchargement depuis YouTube dépend de la disponibilité du média, du service source et de `yt-dlp`.
