@@ -1,3 +1,5 @@
 build:
   command: ""
   output_directory: web
+deploy:
+  command: "npx wrangler pages deploy web --project-name lovemusic"
