@@ -506,7 +506,7 @@ async function loadLibraryTrack(item) {
     PADS.forEach((pad, index) => {
       const option = document.createElement("option");
       option.value = String(index);
-      option.textContent = `${pad.name} [${pad.key}]`;
+      option.textContent = `${pad.name} [${padShortcut(pad)}]`;
       option.selected = index === selectedPadIndex();
       elements.sampleTargetPad.append(option);
     });
@@ -1120,6 +1120,11 @@ function renderKeyboardLayout() {
   elements.padSelect.querySelectorAll("option").forEach((option, index) => {
     if (PADS[index]) option.textContent = `${PADS[index].name} [${padShortcut(PADS[index])}]`;
   });
+  elements.sampleTargetPad.querySelectorAll("option").forEach((option, index) => {
+    if (PADS[index]) option.textContent = `${PADS[index].name} [${padShortcut(PADS[index])}]`;
+  });
+  document.getElementById("step-hint").textContent =
+    `Clique une case ou utilise les touches ${keyboardLayout.toUpperCase()}. Le pas en lecture est surligné.`;
 }
 
 function selectedPadIndex() {
@@ -1782,7 +1787,7 @@ function populatePadOptions() {
   PADS.forEach((pad, index) => {
     const option = document.createElement("option");
     option.value = String(index);
-    option.textContent = `${pad.name} [${pad.key}]`;
+    option.textContent = `${pad.name} [${padShortcut(pad)}]`;
     elements.padSelect.append(option);
   });
 }
@@ -2165,7 +2170,9 @@ async function init() {
     elements.createPattern.disabled = false;
     setReady("Sons prêts", true);
     elements.livePlay.disabled = false;
-    setStatus("Prêt — place des sons sur la grille ou utilise les touches AZERTY.");
+    setStatus(
+      `Prêt — utilise les touches ${keyboardLayout.toUpperCase()} ou clique sur la grille.`,
+    );
   } catch (error) {
     setReady("Erreur de chargement des sons");
     setStatus(error.message, true);
