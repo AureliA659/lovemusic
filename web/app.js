@@ -16,15 +16,15 @@ const SAMPLE_STORE = "pad-samples";
 const LIBRARY_STORE = "browser-library";
 
 const PADS = [
-  { key: "A", name: "Kick", file: "01_Kick.wav" },
-  { key: "Z", name: "Snare", file: "02_Snare.wav" },
-  { key: "E", name: "Hat fermé", file: "03_Hat_Ferme.wav" },
-  { key: "R", name: "Hat ouvert", file: "04_Hat_Ouvert.wav" },
-  { key: "T", name: "Clap", file: "05_Clap.wav" },
-  { key: "Q", name: "Basse C1", file: "06_Bass_C1.wav" },
-  { key: "S", name: "Basse C2", file: "07_Bass_C2.wav" },
-  { key: "D", name: "Lead C4", file: "08_Lead_C4.wav" },
-  { key: "F", name: "Riser", file: "09_Riser.wav" },
+  { key: "A", qwertyKey: "A", name: "Kick", file: "01_Kick.wav" },
+  { key: "Z", qwertyKey: "W", name: "Snare", file: "02_Snare.wav" },
+  { key: "E", qwertyKey: "E", name: "Hat fermé", file: "03_Hat_Ferme.wav" },
+  { key: "R", qwertyKey: "R", name: "Hat ouvert", file: "04_Hat_Ouvert.wav" },
+  { key: "T", qwertyKey: "T", name: "Clap", file: "05_Clap.wav" },
+  { key: "Q", qwertyKey: "S", name: "Basse C1", file: "06_Bass_C1.wav" },
+  { key: "S", qwertyKey: "D", name: "Basse C2", file: "07_Bass_C2.wav" },
+  { key: "D", qwertyKey: "F", name: "Lead C4", file: "08_Lead_C4.wav" },
+  { key: "F", qwertyKey: "G", name: "Riser", file: "09_Riser.wav" },
 ];
 
 const elements = {
@@ -94,6 +94,8 @@ const elements = {
   timelinePosition: document.getElementById("timeline-position"),
   timelineSummary: document.getElementById("timeline-summary"),
   timelineSelection: document.getElementById("timeline-selection"),
+  keyboardLayout: document.getElementById("keyboard-layout"),
+  keyboardShortcuts: document.getElementById("keyboard-shortcuts"),
   importLibraryButton: document.getElementById("import-library-button"),
   libraryFiles: document.getElementById("library-files"),
 };
@@ -156,6 +158,7 @@ let timelinePlaybackStartedAt = 0;
 let timelinePlaybackOffset = 0;
 let timelinePlaybackFrame = null;
 let hasLocalServer = false;
+let keyboardLayout = "azerty";
 const libraryObjectUrls = new Set();
 
 function clamp(value, minimum, maximum) {
@@ -640,6 +643,7 @@ function restoreSettings() {
     if (!saved || typeof saved !== "object") return;
 
     bpm = clamp(Number(saved.bpm) || 120, MIN_BPM, MAX_BPM);
+    keyboardLayout = saved.keyboardLayout === "qwerty" ? "qwerty" : "azerty";
     bars = clamp(Math.round(Number(saved.bars) || 4), 1, MAX_BARS);
     currentBar = clamp(Math.round(Number(saved.currentBar) || 0), 0, bars - 1);
     currentStep = clamp(Math.round(Number(saved.currentStep) || 0), 0, STEPS_PER_BAR - 1);
@@ -730,6 +734,7 @@ function saveSettings() {
         patterns,
         activePatternId,
         arrangement,
+        keyboardLayout,
       }),
     );
     markTimelineDirty();
@@ -1091,8 +1096,29 @@ function renderPadOptions() {
   PADS.forEach((pad, index) => {
     const option = document.createElement("option");
     option.value = String(index);
-    option.textContent = `${pad.name} [${pad.key}]`;
+    option.textContent = `${pad.name} [${padShortcut(pad)}]`;
     elements.padSelect.append(option);
+  });
+}
+
+function padShortcut(pad) {
+  return keyboardLayout === "qwerty" ? pad.qwertyKey : pad.key;
+}
+
+function renderKeyboardLayout() {
+  elements.keyboardLayout.value = keyboardLayout;
+  elements.keyboardShortcuts.replaceChildren();
+  PADS.forEach((pad) => {
+    const shortcut = document.createElement("kbd");
+    shortcut.textContent = padShortcut(pad);
+    shortcut.title = pad.name;
+    elements.keyboardShortcuts.append(shortcut, document.createTextNode(" "));
+  });
+  document.querySelectorAll(".pad-key").forEach((element, index) => {
+    if (PADS[index]) element.textContent = padShortcut(PADS[index]);
+  });
+  elements.padSelect.querySelectorAll("option").forEach((option, index) => {
+    if (PADS[index]) option.textContent = `${PADS[index].name} [${padShortcut(PADS[index])}]`;
   });
 }
 
@@ -1146,7 +1172,7 @@ function renderGrid() {
     const label = document.createElement("div");
     label.className = "pad-label";
     label.setAttribute("role", "rowheader");
-    label.innerHTML = `<span class="pad-key">${pad.key}</span><strong>${pad.name}</strong>`;
+    label.innerHTML = `<span class="pad-key">${padShortcut(pad)}</span><strong>${pad.name}</strong>`;
     fragment.append(label);
     for (let step = 0; step < STEPS_PER_BAR; step += 1) {
       const active = pattern[currentBar][row][step];
@@ -1970,6 +1996,13 @@ function initEvents() {
     selectedArrangementIndex = Number(block.dataset.index);
     renderProjectControls();
   });
+  elements.keyboardLayout.addEventListener("change", () => {
+    keyboardLayout = elements.keyboardLayout.value === "qwerty" ? "qwerty" : "azerty";
+    renderKeyboardLayout();
+    renderGrid();
+    saveSettings();
+    setStatus(`Disposition clavier ${keyboardLayout.toUpperCase()} activée.`);
+  });
   document.getElementById("add-measure").addEventListener("click", () => changeBarCount(1));
   document.getElementById("remove-measure").addEventListener("click", () => changeBarCount(-1));
   document.getElementById("previous-measure").addEventListener("click", () => moveMeasure(-1));
@@ -2068,7 +2101,9 @@ function initEvents() {
       return;
     }
     if (event.repeat) return;
-    const row = PADS.findIndex((pad) => pad.key.toLowerCase() === event.key.toLowerCase());
+    const row = PADS.findIndex(
+      (pad) => padShortcut(pad).toLowerCase() === event.key.toLowerCase(),
+    );
     if (row === -1) return;
     event.preventDefault();
     pattern[currentBar][row][currentStep] = !pattern[currentBar][row][currentStep];
@@ -2101,6 +2136,7 @@ async function init() {
   currentBar = clamp(currentBar, 0, bars - 1);
   populatePadOptions();
   updateTransport();
+  renderKeyboardLayout();
   updatePadControls();
   initEvents();
   renderTimeline();

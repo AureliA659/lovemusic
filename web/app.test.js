@@ -159,3 +159,17 @@ test("la timeline globale expose les mesures et convertit le temps visible", () 
   assert.deepEqual(Array.from(result.starts), [0, 2, 3]);
   assert.ok(Math.abs(result.center - 4.5) < 0.001);
 });
+
+test("les raccourcis suivent la disposition AZERTY ou QWERTY", () => {
+  const { run } = createSequencer();
+  const result = run(`
+    keyboardLayout = "azerty";
+    const azerty = PADS.map(padShortcut).join("");
+    keyboardLayout = "qwerty";
+    const qwerty = PADS.map(padShortcut).join("");
+    ({ azerty, qwerty });
+  `);
+
+  assert.equal(result.azerty, "AZERTQSDF");
+  assert.equal(result.qwerty, "AWERTSDFG");
+});

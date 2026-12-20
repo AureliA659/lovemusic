@@ -218,7 +218,14 @@
           <span id="current-measure">Mesure 1 / 4</span>
           <button id="next-measure" class="icon-button" type="button" aria-label="Mesure suivante">→</button>
         </div>
-        <p>Touches AZERTY : <kbd>A</kbd> <kbd>Z</kbd> <kbd>E</kbd> <kbd>R</kbd> <kbd>T</kbd> <kbd>Q</kbd> <kbd>S</kbd> <kbd>D</kbd> <kbd>F</kbd></p>
+        <div class="keyboard-layout-control">
+          <label for="keyboard-layout">CLAVIER</label>
+          <select id="keyboard-layout">
+            <option value="azerty">AZERTY</option>
+            <option value="qwerty">QWERTY</option>
+          </select>
+          <p>Touches : <span id="keyboard-shortcuts"></span></p>
+        </div>
       </section>
 
       <section class="editor panel" aria-labelledby="editor-title">

@@ -752,6 +752,28 @@ input[type="range"] {
   font-size: 10px;
 }
 
+.keyboard-layout-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.keyboard-layout-control label {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.keyboard-layout-control select {
+  min-width: 96px;
+  height: 30px;
+}
+
+.keyboard-layout-control p {
+  margin: 0;
+}
+
 kbd {
   min-width: 19px;
   display: inline-block;
@@ -1186,6 +1208,15 @@ select {
     align-items: flex-start;
     flex-direction: column;
     gap: 8px;
+  }
+
+  .keyboard-layout-control {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .keyboard-layout-control p {
+    width: 100%;
   }
 
   .editor,
