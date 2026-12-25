@@ -9,10 +9,16 @@ import web_server
 class WebServerTests(unittest.TestCase):
     def test_validates_only_external_http_urls(self):
         self.assertEqual(
-            web_server.validate_media_url("https://example.com/audio"),
-            "https://example.com/audio",
+            web_server.validate_media_url("https://youtu.be/dQw4w9WgXcQ"),
+            "https://youtu.be/dQw4w9WgXcQ",
         )
-        for invalid in ("", "file:///tmp/audio", "http://localhost/video"):
+        for invalid in (
+            "",
+            "file:///tmp/audio",
+            "http://localhost/video",
+            "https://example.com/audio",
+            "https://www.youtube.com/watch",
+        ):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(ValueError):
                     web_server.validate_media_url(invalid)

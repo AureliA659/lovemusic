@@ -130,7 +130,32 @@ Le séquenceur web est dans le dossier `web\`. Lance le serveur local LoveMusic 
 
 Puis ouvre [http://localhost:8000](http://localhost:8000).
 
-Le téléchargement fonctionne uniquement avec ce serveur local et `yt-dlp`. En hébergement statique, le formulaire de téléchargement est masqué automatiquement et la bibliothèque utilise les fichiers privés du navigateur.
+Le téléchargement fonctionne avec ce serveur local et `yt-dlp`. Sans serveur
+de conversion, le formulaire reste visible mais inactif ; la bibliothèque privée
+du navigateur continue de fonctionner.
+
+## Déployer le convertisseur public dans un conteneur
+
+Le frontend, le serveur de conversion, `yt-dlp` et FFmpeg sont réunis dans l'image
+`Dockerfile`. Construis-la puis publie-la sur un hébergeur compatible Docker :
+
+```powershell
+docker build -t lovemusic-web .
+docker run --rm -p 8000:8000 lovemusic-web
+```
+
+Monte un volume sur `/app/downloads` pour conserver la bibliothèque entre les
+redéploiements. L'hébergeur doit fournir une variable `PORT`; l'image utilise
+`8000` par défaut. La configuration est volontairement limitée aux liens YouTube,
+à 20 téléchargements par heure et IP, et aux médias de 20 minutes maximum.
+
+Ces limites se règlent avec `MAX_DOWNLOADS_PER_HOUR`, `MAX_MEDIA_SECONDS` et
+`MAX_CONCURRENT_DOWNLOADS`. Le conteneur sert le frontend et l'API sur la même
+origine : le nom de domaine Cloudflare peut donc être relié directement au service.
+Si le trafic passe obligatoirement par le proxy Cloudflare, définis
+`TRUST_CLOUDFLARE_PROXY=1` pour que la limite par IP utilise `CF-Connecting-IP`.
+Prévois un stockage persistant et un contrôle anti-abus ou Turnstile avant une
+ouverture à grande échelle.
 
 ## Publier gratuitement sur Cloudflare Pages
 

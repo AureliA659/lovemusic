@@ -1,10 +1,13 @@
 import argparse
 import json
 import mimetypes
+import os
 import threading
+import time
+from collections import defaultdict, deque
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from lovemusic_core import AUDIO_EXTENSIONS, DOWNLOAD_DIR, download_media, get_media_info
 
@@ -12,8 +15,26 @@ from lovemusic_core import AUDIO_EXTENSIONS, DOWNLOAD_DIR, download_media, get_m
 ROOT = Path(__file__).resolve().parent
 WEB_DIR = ROOT / "web"
 MAX_REQUEST_BYTES = 32 * 1024
+MAX_CONCURRENT_DOWNLOADS = max(1, int(os.getenv("MAX_CONCURRENT_DOWNLOADS", "2")))
+MAX_DOWNLOADS_PER_HOUR = max(1, int(os.getenv("MAX_DOWNLOADS_PER_HOUR", "20")))
+MAX_MEDIA_SECONDS = max(1, int(os.getenv("MAX_MEDIA_SECONDS", "1200")))
+TRUST_CLOUDFLARE_PROXY = os.getenv("TRUST_CLOUDFLARE_PROXY", "").casefold() in {
+    "1",
+    "true",
+    "yes",
+}
+ALLOWED_MEDIA_HOSTS = {
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+}
 ACTIVE_DOWNLOADS: set[str] = set()
 DOWNLOAD_LOCK = threading.Lock()
+DOWNLOAD_SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT_DOWNLOADS)
+REQUEST_HISTORY: dict[str, deque[float]] = defaultdict(deque)
+RATE_LIMIT_LOCK = threading.Lock()
 
 
 def validate_media_url(value):
@@ -21,20 +42,46 @@ def validate_media_url(value):
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError("Fournis un lien HTTP ou HTTPS valide.")
-    host = (parsed.hostname or "").casefold()
-    if host in ("localhost", "127.0.0.1", "::1"):
-        raise ValueError("Le serveur local ne peut pas être utilisé comme source.")
+    host = (parsed.hostname or "").casefold().rstrip(".")
+    if host not in ALLOWED_MEDIA_HOSTS:
+        raise ValueError("Pour le serveur public, seul un lien YouTube est accepté.")
+    if host == "youtube.com" or host.endswith(".youtube.com"):
+        path = parsed.path.rstrip("/")
+        if host == "music.youtube.com" and path not in ("/watch", "/playlist"):
+            raise ValueError("Le lien YouTube n'est pas une vidéo ou une playlist.")
+        if host == "youtu.be" or host != "youtu.be" and path != "/watch":
+            return url
+        if "v" not in parse_qs(parsed.query):
+            raise ValueError("Le lien YouTube ne contient pas d'identifiant de vidéo.")
     return url
 
 
 def media_info(url):
     info = get_media_info(url)
+    duration = float(info.get("duration") or 0)
+    if duration and duration > MAX_MEDIA_SECONDS:
+        raise ValueError(
+            f"Le média dépasse la durée autorisée de {MAX_MEDIA_SECONDS // 60} minutes."
+        )
     return {
         "title": str(info.get("title") or "Média sans titre"),
         "uploader": str(info.get("uploader") or info.get("channel") or ""),
-        "duration": float(info.get("duration") or 0),
+        "duration": duration,
         "thumbnail": str(info.get("thumbnail") or ""),
     }
+
+
+def consume_download_slot(client_id):
+    now = time.monotonic()
+    cutoff = now - 3600
+    with RATE_LIMIT_LOCK:
+        history = REQUEST_HISTORY[client_id]
+        while history and history[0] < cutoff:
+            history.popleft()
+        if len(history) >= MAX_DOWNLOADS_PER_HOUR:
+            return False
+        history.append(now)
+        return True
 
 
 def library_items():
@@ -120,6 +167,15 @@ class LoveMusicWebHandler(SimpleHTTPRequestHandler):
             if not isinstance(payload, dict):
                 raise ValueError("Le corps JSON doit être un objet.")
             url = validate_media_url(payload.get("url"))
+            client_id = self.client_address[0]
+            if TRUST_CLOUDFLARE_PROXY:
+                client_id = self.headers.get("CF-Connecting-IP", "").strip() or client_id
+            if not consume_download_slot(client_id):
+                self._send_error_json(
+                    429,
+                    f"Limite atteinte : {MAX_DOWNLOADS_PER_HOUR} requêtes par heure.",
+                )
+                return
             if parsed.path == "/api/media/info":
                 self._send_json(200, {"media": media_info(url)})
                 return
@@ -127,15 +183,26 @@ class LoveMusicWebHandler(SimpleHTTPRequestHandler):
             selected_format = str(payload.get("format") or "1")
             if selected_format not in ("1", "2"):
                 raise ValueError("Le format web doit être MP3 ou WAV.")
+            if not DOWNLOAD_SEMAPHORE.acquire(blocking=False):
+                self._send_error_json(
+                    503,
+                    "Le serveur de conversion est occupé. Réessaie dans quelques instants.",
+                )
+                return
             with DOWNLOAD_LOCK:
                 if url in ACTIVE_DOWNLOADS:
+                    DOWNLOAD_SEMAPHORE.release()
                     raise RuntimeError("Ce téléchargement est déjà en cours.")
                 ACTIVE_DOWNLOADS.add(url)
             try:
+                media_info(url)
                 output_path = download_media(url, selected_format)
             finally:
-                with DOWNLOAD_LOCK:
-                    ACTIVE_DOWNLOADS.discard(url)
+                try:
+                    with DOWNLOAD_LOCK:
+                        ACTIVE_DOWNLOADS.discard(url)
+                finally:
+                    DOWNLOAD_SEMAPHORE.release()
             output_path = resolve_download_result(output_path, url, selected_format)
             relative = output_path.resolve().relative_to(DOWNLOAD_DIR.resolve())
             self._send_json(
