@@ -171,5 +171,5 @@ test("les raccourcis suivent la disposition AZERTY ou QWERTY", () => {
   `);
 
   assert.equal(result.azerty, "AZERTQSDF");
-  assert.equal(result.qwerty, "AWERTSDFG");
+  assert.equal(result.qwerty, "QWERTASDF");
 });

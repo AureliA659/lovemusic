@@ -16,15 +16,15 @@ const SAMPLE_STORE = "pad-samples";
 const LIBRARY_STORE = "browser-library";
 
 const PADS = [
-  { key: "A", qwertyKey: "A", name: "Kick", file: "01_Kick.wav" },
+  { key: "A", qwertyKey: "Q", name: "Kick", file: "01_Kick.wav" },
   { key: "Z", qwertyKey: "W", name: "Snare", file: "02_Snare.wav" },
   { key: "E", qwertyKey: "E", name: "Hat fermé", file: "03_Hat_Ferme.wav" },
   { key: "R", qwertyKey: "R", name: "Hat ouvert", file: "04_Hat_Ouvert.wav" },
   { key: "T", qwertyKey: "T", name: "Clap", file: "05_Clap.wav" },
-  { key: "Q", qwertyKey: "S", name: "Basse C1", file: "06_Bass_C1.wav" },
-  { key: "S", qwertyKey: "D", name: "Basse C2", file: "07_Bass_C2.wav" },
-  { key: "D", qwertyKey: "F", name: "Lead C4", file: "08_Lead_C4.wav" },
-  { key: "F", qwertyKey: "G", name: "Riser", file: "09_Riser.wav" },
+  { key: "Q", qwertyKey: "A", name: "Basse C1", file: "06_Bass_C1.wav" },
+  { key: "S", qwertyKey: "S", name: "Basse C2", file: "07_Bass_C2.wav" },
+  { key: "D", qwertyKey: "D", name: "Lead C4", file: "08_Lead_C4.wav" },
+  { key: "F", qwertyKey: "F", name: "Riser", file: "09_Riser.wav" },
 ];
 
 const elements = {
@@ -450,6 +450,13 @@ async function deleteBrowserLibraryItem(item) {
 }
 
 async function analyzeMediaUrl() {
+  if (!hasLocalServer) {
+    setMediaResult(
+      "Téléchargement indisponible : lance web_server.py, puis ouvre http://localhost:8000.",
+      true,
+    );
+    return;
+  }
   if (!elements.mediaUrl.reportValidity()) return;
   elements.analyzeMedia.disabled = true;
   setMediaResult("Analyse du lien en cours…");
@@ -472,6 +479,13 @@ async function analyzeMediaUrl() {
 
 async function downloadMediaUrl(event) {
   event.preventDefault();
+  if (!hasLocalServer) {
+    setMediaResult(
+      "Téléchargement indisponible : lance web_server.py, puis ouvre http://localhost:8000.",
+      true,
+    );
+    return;
+  }
   if (!elements.downloadForm.reportValidity()) return;
   elements.downloadMedia.disabled = true;
   elements.downloadMedia.textContent = "Téléchargement…";
@@ -2146,18 +2160,22 @@ async function init() {
   initEvents();
   renderTimeline();
   requestJson("/api/health")
-    .then(() => {
+    .then(async () => {
       hasLocalServer = true;
       elements.mediaServerStatus.textContent = "Serveur local prêt";
-      elements.downloadForm.classList.remove("is-hidden");
-      setMediaResult("Le téléchargement serveur est disponible sur ce poste.");
+      elements.analyzeMedia.disabled = false;
+      elements.downloadMedia.disabled = false;
+      setMediaResult("Le lien sera analysé, converti en MP3 ou WAV, puis ajouté à la bibliothèque.");
+      await loadLibrary();
     })
     .catch(() => {
       hasLocalServer = false;
-      elements.downloadForm.classList.add("is-hidden");
-      elements.mediaServerStatus.textContent = "Mode public · stockage privé";
+      elements.analyzeMedia.disabled = true;
+      elements.downloadMedia.disabled = true;
+      elements.mediaServerStatus.textContent = "Serveur local requis";
       setMediaResult(
-        "Importe une musique depuis ton appareil : elle reste dans ce navigateur et n'est jamais envoyée.",
+        "Le champ reste disponible pour préparer ton lien. Pour convertir depuis YouTube, lance web_server.py puis ouvre http://localhost:8000. En attendant, tu peux importer un fichier privé depuis cet appareil.",
+        true,
       );
       loadLibrary();
     });

@@ -53,17 +53,17 @@
           <span id="media-server-status" class="processing-note">Vérification du serveur…</span>
         </div>
         <form id="download-form" class="download-form">
-          <label for="media-url">Lien YouTube ou autre lien compatible</label>
+          <label for="media-url">Colle un lien YouTube ou autre lien compatible</label>
           <div class="download-fields">
             <input id="media-url" type="url" placeholder="https://…" autocomplete="url" required>
             <select id="media-format" aria-label="Format du téléchargement">
               <option value="1">MP3</option>
               <option value="2">WAV</option>
             </select>
-            <button id="analyze-media" class="button button-quiet" type="button">Analyser</button>
-            <button id="download-media" class="button button-primary" type="submit">Télécharger</button>
+            <button id="analyze-media" class="button button-quiet" type="button" disabled>Analyser</button>
+            <button id="download-media" class="button button-primary" type="submit" disabled>Convertir et télécharger</button>
           </div>
-          <p id="media-result" class="resource-note">Le média est traité sur ce poste par le serveur LoveMusic local.</p>
+          <p id="media-result" class="resource-note">Vérification du serveur de conversion local…</p>
         </form>
         <section id="browser-import" class="browser-import">
           <div>

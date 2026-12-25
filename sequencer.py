@@ -1,3 +1,6 @@
+import ctypes
+import os
+
 import numpy as np
 
 from built_in_sounds import SAMPLE_RATE
@@ -22,6 +25,33 @@ SEQUENCER_SOUNDS = (
     ("D", "Lead C4", "08_Lead_C4.wav"),
     ("F", "Riser", "09_Riser.wav"),
 )
+SEQUENCER_KEYS_BY_LAYOUT = {
+    "azerty": ("A", "Z", "E", "R", "T", "Q", "S", "D", "F"),
+    "qwerty": ("Q", "W", "E", "R", "T", "A", "S", "D", "F"),
+}
+
+
+def detect_sequencer_keyboard_layout():
+    if os.name != "nt":
+        return "azerty"
+
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        keyboard_layout = user32.GetKeyboardLayout(0)
+        virtual_key_q = ord("Q")
+        character = user32.MapVirtualKeyExW(virtual_key_q, 2, keyboard_layout)
+        mapped_character = chr(character & 0xFFFF).lower()
+        if mapped_character == "a":
+            return "azerty"
+        if mapped_character == "q":
+            return "qwerty"
+        return "azerty"
+    except (AttributeError, OSError, TypeError, ValueError):
+        return "azerty"
+
+
+def sequencer_keys(layout):
+    return SEQUENCER_KEYS_BY_LAYOUT.get(layout, SEQUENCER_KEYS_BY_LAYOUT["azerty"])
 
 
 class StepSequencer:

@@ -50,6 +50,8 @@ from sequencer import (
     STEPS_PER_BAR,
     StepSequencer,
     TrackArrangement,
+    detect_sequencer_keyboard_layout,
+    sequencer_keys,
 )
 
 matplotlib.use("TkAgg")
@@ -282,6 +284,7 @@ class LoveMusicApp:
         self._load_sequencer_settings()
         self.sequencer_bpm_var = tk.IntVar(value=120)
         self.sequencer_bar_var = tk.IntVar(value=1)
+        self.sequencer_keyboard_layout = detect_sequencer_keyboard_layout()
         self.sequencer_pad_var = tk.StringVar(value=f"{SEQUENCER_SOUNDS[0][1]} [{SEQUENCER_SOUNDS[0][0]}]")
         self.sequencer_pad_gain_var = tk.DoubleVar(value=1.0)
         self.sequencer_pad_pitch_var = tk.DoubleVar(value=0.0)
@@ -302,12 +305,15 @@ class LoveMusicApp:
         self.sequencer_pad_stop_button = None
         self.sequencer_recording_pad_index = None
         self.sequencer_recording_after_id = None
+        self.sequencer_keyboard_layout_after_id = None
         self.sequencer_status_var = tk.StringVar(value="Choisis les sons et place-les sur la grille.")
         self.base_sound_listbox = None
 
         self._configure_style()
         self._build_layout()
         self._create_waveform_canvas()
+        self._sync_sequencer_keyboard_layout(force=True)
+        self._monitor_sequencer_keyboard_layout()
         if self.sequencer_settings_warning:
             self.sequencer_status_var.set(self.sequencer_settings_warning)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -1030,11 +1036,12 @@ class LoveMusicApp:
             style="Ghost.TButton",
             command=lambda: self._change_sequencer_measure(1),
         ).pack(side="left")
-        ttk.Label(
+        self.sequencer_keyboard_help_label = ttk.Label(
             measure_controls,
-            text="Touches A Z E R T / Q S D F",
+            text="",
             style="Card.TLabel",
-        ).pack(side="right")
+        )
+        self.sequencer_keyboard_help_label.pack(side="right")
 
         pad_editor = ttk.LabelFrame(
             parent,
@@ -1048,7 +1055,7 @@ class LoveMusicApp:
         self.sequencer_pad_combo = ttk.Combobox(
             pad_source_row,
             textvariable=self.sequencer_pad_var,
-            values=[f"{name} [{key}]" for key, name, _ in SEQUENCER_SOUNDS],
+            values=self._sequencer_pad_values(),
             state="readonly",
             width=14,
         )
@@ -1171,16 +1178,19 @@ class LoveMusicApp:
             self.sequencer_step_headers.append(header)
             grid.columnconfigure(step + 1, weight=1, uniform="sequencer_steps")
 
-        for row_index, (key, name, _) in enumerate(SEQUENCER_SOUNDS):
-            tk.Label(
+        self.sequencer_sound_key_labels = []
+        for row_index, (_, name, _) in enumerate(SEQUENCER_SOUNDS):
+            key_label = tk.Label(
                 grid,
-                text=f"{name}  [{key}]",
+                text=name,
                 width=15,
                 anchor="w",
                 bg="#151f2e",
                 fg="#d5deea",
                 font=("Segoe UI", 8),
-            ).grid(row=row_index + 1, column=0, sticky="w", padx=(2, 4), pady=2)
+            )
+            key_label.grid(row=row_index + 1, column=0, sticky="w", padx=(2, 4), pady=2)
+            self.sequencer_sound_key_labels.append(key_label)
             row_buttons = []
             for step in range(STEPS_PER_BAR):
                 button = tk.Button(
@@ -1538,6 +1548,46 @@ class LoveMusicApp:
         self.sequencer_step = step
         self._refresh_sequencer_grid()
 
+    def _sequencer_pad_values(self):
+        return [
+            f"{name} [{key}]"
+            for key, (_, name, _) in zip(
+                sequencer_keys(self.sequencer_keyboard_layout),
+                SEQUENCER_SOUNDS,
+            )
+        ]
+
+    def _sync_sequencer_keyboard_layout(self, force=False):
+        layout = detect_sequencer_keyboard_layout()
+        if layout == self.sequencer_keyboard_layout and not force:
+            return False
+        self.sequencer_keyboard_layout = layout
+        keys = sequencer_keys(layout)
+        self.sequencer_keyboard_help_label.configure(
+            text=f"Touches {' '.join(keys[:5])} / {' '.join(keys[5:])}"
+        )
+        for label, key, (_, name, _) in zip(
+            self.sequencer_sound_key_labels,
+            keys,
+            SEQUENCER_SOUNDS,
+        ):
+            label.configure(text=f"{name}  [{key}]")
+        selected_pad = self.sequencer_pad_combo.current()
+        values = self._sequencer_pad_values()
+        self.sequencer_pad_combo.configure(values=values)
+        if selected_pad >= 0:
+            self.sequencer_pad_combo.current(selected_pad)
+        return True
+
+    def _monitor_sequencer_keyboard_layout(self):
+        if self._closing:
+            return
+        self._sync_sequencer_keyboard_layout()
+        self.sequencer_keyboard_layout_after_id = self.root.after(
+            750,
+            self._monitor_sequencer_keyboard_layout,
+        )
+
     def _toggle_sequencer_cell(self, sound_index, step):
         current_bar = self.sequencer_bar_var.get() - 1
         active = self.sequencer.toggle(current_bar, sound_index, step)
@@ -1579,6 +1629,7 @@ class LoveMusicApp:
         focused = self.root.focus_get()
         if focused is not None and focused.winfo_class() in ("Entry", "TEntry", "TCombobox", "TSpinbox", "Text"):
             return
+        self._sync_sequencer_keyboard_layout()
         if event.keysym == "Left":
             self._select_sequencer_step((self.sequencer_step - 1) % STEPS_PER_BAR)
             return "break"
@@ -1587,15 +1638,17 @@ class LoveMusicApp:
             return "break"
 
         key = event.char.lower()
+        keys = sequencer_keys(self.sequencer_keyboard_layout)
         sound_index = next(
-            (index for index, (sound_key, _, _) in enumerate(SEQUENCER_SOUNDS) if sound_key.lower() == key),
+            (index for index, sound_key in enumerate(keys) if sound_key.lower() == key),
             None,
         )
         if sound_index is None:
             return
-        if key in self.sequencer_keys_held:
+        key_token = event.keycode or key
+        if key_token in self.sequencer_keys_held:
             return "break"
-        self.sequencer_keys_held.add(key)
+        self.sequencer_keys_held.add(key_token)
         self._toggle_sequencer_cell(sound_index, self.sequencer_step)
         self.sequencer_step += 1
         if self.sequencer_step == STEPS_PER_BAR:
@@ -1605,8 +1658,7 @@ class LoveMusicApp:
         return "break"
 
     def _on_sequencer_key_release(self, event):
-        key = event.char.lower()
-        self.sequencer_keys_held.discard(key)
+        self.sequencer_keys_held.discard(event.keycode or event.char.lower())
 
     def _create_sequencer_track(self):
         if self.sequencer.is_empty():
@@ -2473,6 +2525,9 @@ class LoveMusicApp:
         if self._beat_analysis_after_id is not None:
             self.root.after_cancel(self._beat_analysis_after_id)
             self._beat_analysis_after_id = None
+        if self.sequencer_keyboard_layout_after_id is not None:
+            self.root.after_cancel(self.sequencer_keyboard_layout_after_id)
+            self.sequencer_keyboard_layout_after_id = None
 
         # Arrête l'enregistrement s'il est en cours
         if self.recording:

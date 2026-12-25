@@ -3,10 +3,25 @@ import unittest
 
 import numpy as np
 
-from sequencer import MAX_PATTERNS, SEQUENCER_SOUNDS, TrackArrangement
+from sequencer import (
+    MAX_PATTERNS,
+    SEQUENCER_SOUNDS,
+    TrackArrangement,
+    sequencer_keys,
+)
 
 
 class TrackArrangementTests(unittest.TestCase):
+    def test_sequencer_keys_follow_keyboard_layout(self):
+        self.assertEqual(
+            sequencer_keys("azerty"),
+            ("A", "Z", "E", "R", "T", "Q", "S", "D", "F"),
+        )
+        self.assertEqual(
+            sequencer_keys("qwerty"),
+            ("Q", "W", "E", "R", "T", "A", "S", "D", "F"),
+        )
+
     def test_patterns_are_reusable_in_the_arrangement(self):
         project = TrackArrangement()
         first_id = project.patterns[0].pattern_id

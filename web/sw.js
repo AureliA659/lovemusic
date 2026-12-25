@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE = "lovemusic-v1";
+const CACHE = "lovemusic-v3";
 const SHELL = [
   "./",
   "./index.html",

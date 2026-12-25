@@ -89,9 +89,10 @@ Les fichiers téléchargés sont enregistrés dans `downloads\`. Les découpes, 
 
 1. Ouvre l'onglet **Séquenceur**.
 2. Crée ou duplique un pattern, puis choisis une mesure et place les sons sur les 16 pas.
-3. Utilise les touches AZERTY pour composer plus rapidement :
+3. Utilise les touches du clavier pour composer plus rapidement. Le séquenceur détecte automatiquement AZERTY ou QWERTY ; en AZERTY :
    - `A` kick, `Z` snare, `E` hat fermé, `R` hat ouvert, `T` clap ;
    - `Q` basse C1, `S` basse C2, `D` lead C4, `F` riser.
+   En QWERTY, les deux rangées deviennent `Q W E R T` et `A S D F`.
 4. Chaque touche ajoute le son au pas sélectionné puis avance le curseur. Les flèches gauche et droite déplacent le curseur.
 5. Dans **Modifier le son de la piste**, importe ou enregistre un échantillon, puis ajuste son volume et sa hauteur.
 6. Ajoute le pattern dans la **Timeline du morceau** autant de fois que nécessaire, puis ordonne les blocs.
